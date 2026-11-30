@@ -1,6 +1,6 @@
 ---
 name: bricksentry-safe-write
-description: Check a data change with bricksentry before it reaches a production Delta table on Databricks. Use before running any INSERT, MERGE, UPDATE, DELETE or CREATE OR REPLACE TABLE against a production table, before merging a pipeline change that rewrites tables, and when asked whether a data change is safe to ship or how to undo one.
+description: Preview a data change with bricksentry before it runs. Use whenever you are about to run MERGE INTO, UPDATE, DELETE, INSERT INTO or CREATE OR REPLACE TABLE on an existing Delta table in Unity Catalog or Databricks, in any schema, and when asked whether a data change is safe to ship or how to undo one. Use it alongside general SQL-writing guidance, before the write runs.
 license: Apache-2.0
 ---
 

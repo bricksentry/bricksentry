@@ -208,6 +208,8 @@ Agents connect to `https://<app-url>/mcp`. The kit starts the server with `--rea
 | Codex | `.agents/skills/` |
 | Other agents | Their skills folder; the format is the same |
 
+An agent loads a skill when your request matches its description, so it isn't a hard rule: a general SQL skill can be picked instead. To make the check mandatory, add one line to the agent's always-on instructions (Genie Code custom instructions, `CLAUDE.md`, `AGENTS.md`): *Before any INSERT, MERGE, UPDATE or DELETE on an existing table, use the bricksentry-safe-write skill.*
+
 The agent also needs a way to run the checks: the MCP server above, or, in a Databricks notebook, the Python functions in `bricksentry.agent_tools` ([setup](skills/bricksentry-safe-write/references/setup.md)).
 
 ## For data engineers: CLI and CI
