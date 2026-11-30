@@ -270,7 +270,25 @@ def _diff(
         return int(backend.scalar(sql) or 0)
 
     dup_b, dup_c = dupes("b_src"), dupes("c_src")
+
+    # A composite key can hide duplicates: with (order_id, region) as the key, a second row for
+    # an existing order_id looks like a new row. So each key column that was unique in base is
+    # checked again in candidate. The candidate side runs first; base only when it finds copies.
+    def col_dupes(col: str, tbl_cte: str) -> int:
+        sql = (f"{raw_ctes} SELECT COUNT(*) AS n FROM "
+               f"(SELECT {q(col)} FROM {tbl_cte} GROUP BY {q(col)} HAVING COUNT(*) > 1) d")
+        return int(backend.scalar(sql) or 0)
+
+    key_col_dups: dict[str, int] = {}
+    if len(keys) > 1:
+        for k in keys:
+            if k in b_cols and k in c_cols:
+                n = col_dupes(k, "c_src")
+                if n and col_dupes(k, "b_src") == 0:
+                    key_col_dups[k] = n
     notes: list[str] = []
+    if key_col_dups and sample_pct:
+        notes.append("Key columns that stopped being unique were checked on the sample only.")
     pair_copies = bool(dup_b or dup_c)
     if pair_copies:
         notes.append(
@@ -448,6 +466,7 @@ def _diff(
         columns=col_changes,
         duplicate_keys_base=dup_b,
         duplicate_keys_candidate=dup_c,
+        key_column_duplicates=key_col_dups,
         null_keys_base=int(pb.get("null_keys") or 0),
         null_keys_candidate=int(pc.get("null_keys") or 0),
         segments=segments,

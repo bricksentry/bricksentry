@@ -37,7 +37,9 @@ names and arguments.
    - Check it before previewing: `SELECT COUNT(*), COUNT(DISTINCT order_id) FROM <table>` must give
      equal counts. Use the smallest set of columns that passes. If no column is unique, or you're
      unsure, ask the user. Never guess: a wrong key hides duplicates or makes every row look changed.
-   - Say which key you used when you report the verdict.
+   - Say which key you used when you report the verdict. If the result has a
+     `key-column-duplicates` hit, a column you included in the key was unique and now repeats:
+     the key was too wide, so treat it like duplicate keys.
 4. **Decide.** `safe_to_ship(id)` with the `id` from step 3, then do exactly what `next_step` says:
    - `pass`: go ahead.
    - `warn`: go ahead, and put every warning in your reply or the PR description.

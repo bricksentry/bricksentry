@@ -21,6 +21,7 @@ from bricksentry.policy import DEFAULT_POLICY
 _CORE = [
     {"name": "diff-failed", "when": {"diff_error": True}, "then": "needs_human"},
     {"name": "duplicate-keys", "when": {"duplicate_keys": True}, "then": "block"},
+    {"name": "key-column-duplicates", "when": {"key_column_duplicates": True}, "then": "needs_human"},
     {"name": "null-keys", "when": {"null_keys": True}, "then": "warn"},
     {"name": "dropped-column", "when": {"column_removed": True}, "then": "needs_human"},
     {"name": "type-change", "when": {"column_type_changed": True}, "then": "warn"},
@@ -42,6 +43,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
                 {"name": "pii-column-changed", "when": {"changed_column_tag": "pii"}, "then": "needs_human"},
                 {"name": "certified-column-feed", "when": {"downstream_column_tag": "certified"}, "then": "needs_human"},
                 {"name": "duplicate-keys", "when": {"duplicate_keys": True}, "then": "block"},
+                {"name": "key-column-duplicates", "when": {"key_column_duplicates": True}, "then": "block"},
                 {"name": "null-keys", "when": {"null_keys": True}, "then": "needs_human"},
                 {"name": "dropped-column", "when": {"column_removed": True}, "then": "block"},
                 {"name": "type-change", "when": {"column_type_changed": True}, "then": "needs_human"},
@@ -65,6 +67,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
                 {"name": "pii-column-changed", "when": {"changed_column_tag": "pii"}, "then": "needs_human"},
                 {"name": "certified-column-feed", "when": {"downstream_column_tag": "certified"}, "then": "needs_human"},
                 {"name": "duplicate-keys", "when": {"duplicate_keys": True}, "then": "block"},
+                {"name": "key-column-duplicates", "when": {"key_column_duplicates": True}, "then": "block"},
                 {"name": "dropped-column", "when": {"column_removed": True}, "then": "block"},
                 {"name": "null-keys", "when": {"null_keys": True}, "then": "needs_human"},
                 {"name": "type-change", "when": {"column_type_changed": True}, "then": "needs_human"},

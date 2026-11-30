@@ -102,6 +102,10 @@ class TableDiff:
     moved_during_check: list[str] = field(default_factory=list)  # "base" / "candidate"
     not_compared: dict[str, str] = field(default_factory=dict)  # column -> type the engine couldn't compare, or "masked"
     row_filtered: list[str] = field(default_factory=list)  # "base" / "candidate" tables with a row filter
+    # With a composite key: a key column that was unique in base and has duplicated values in
+    # candidate -> number of duplicated values. Catches a key chosen too wide, e.g. (order_id,
+    # region) when order_id alone identifies a row.
+    key_column_duplicates: dict[str, int] = field(default_factory=dict)
 
     def _pct(self, n: int) -> float:
         denom = max(self.base_rows, 1)
@@ -133,6 +137,7 @@ class TableDiff:
             and self.changed_rows == 0
             and self.base_rows == self.candidate_rows
             and self.duplicate_keys_candidate <= self.duplicate_keys_base
+            and not self.key_column_duplicates
             and not self.not_compared
             and not self.row_filtered
         )

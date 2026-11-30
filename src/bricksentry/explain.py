@@ -88,6 +88,9 @@ def explain_diff(d: TableDiff, measures: list[str] | str | None = None, for_agen
 
     if d.duplicate_keys_candidate > d.duplicate_keys_base:
         s += f". WARNING: {_n(d.duplicate_keys_candidate)} duplicate key(s) on {', '.join(d.keys)}"
+    for col, n in sorted(d.key_column_duplicates.items()):
+        s += (f". WARNING: {col} was unique before the change and now repeats ({_n(n)} value(s)); "
+              f"check that ({', '.join(d.keys)}) is really the key")
     if d.null_keys_candidate:
         s += f". Note: {_n(d.null_keys_candidate)} row(s) have a NULL key ({', '.join(d.keys)})"
     if d.sampled_pct:

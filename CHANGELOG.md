@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.35 (2026-11-30)
+
+- **A key chosen too wide no longer hides duplicates.** In a Genie Code test of the new Agent Skill, the agent previewed a MERGE with `keys: [order_id, region]`, the MERGE's match columns. The MERGE inserted a second row for 25 existing order_ids; by the pair nothing repeated, so the preview said `pass`. bricksentry now also checks each column of a composite key that was unique before the change, and reports any that repeat after it (`key_column_duplicates` in the diff, and a warning in the summary). A new policy condition, `key_column_duplicates`, and rule, `key-column-duplicates`, act on it: `needs_human` in the built-in templates, `block` in `strict` and `agent-safe`. A column that already repeated (such as `order_id` in `[order_id, line_no]`) is never flagged. The extra cost is one grouped count per key column on the candidate, and on the base only when the candidate has repeats.
+- **New: the `bricksentry-safe-write` Agent Skill** (`skills/bricksentry-safe-write`). It teaches coding agents (Genie Code, Claude Code, Codex, Cursor, Copilot) to check every write to an existing table with bricksentry first and follow the verdict, including how to choose the key. Tested in Genie Code: with the key rule, the agent previewed the bad MERGE, got `block` for 25 duplicate keys and left the table unchanged.
+
 ## 0.1.34 (2026-11-25)
 
 From GitHub code scanning (CodeQL):

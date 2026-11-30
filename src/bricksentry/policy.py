@@ -9,6 +9,9 @@ never from an LLM, so agents and CI get the same answer for the same change.
       - name: duplicate-keys
         when: {duplicate_keys: true}
         then: block
+      - name: key-column-duplicates    # a column of a composite key was unique and now repeats
+        when: {key_column_duplicates: true}
+        then: needs_human
       - name: new-null-keys
         when: {null_keys: true}
         then: warn
@@ -55,6 +58,7 @@ DEFAULT_POLICY: dict[str, Any] = {
         {"name": "diff-failed", "when": {"diff_error": True}, "then": "needs_human"},
         {"name": "lineage-unavailable", "when": {"lineage_error": True}, "then": "warn"},
         {"name": "duplicate-keys", "when": {"duplicate_keys": True}, "then": "block"},
+        {"name": "key-column-duplicates", "when": {"key_column_duplicates": True}, "then": "needs_human"},
         {"name": "null-keys", "when": {"null_keys": True}, "then": "warn"},
         {"name": "dropped-column", "when": {"column_removed": True}, "then": "needs_human"},
         {"name": "type-change", "when": {"column_type_changed": True}, "then": "warn"},
@@ -73,7 +77,7 @@ KNOWN_CONDITIONS = {
     "table", "tag", "downstream_tag", "downstream_kind", "downstream_count_gt",
     "removed_pct_gt", "added_pct_gt", "changed_pct_gt", "row_count_change_pct_gt",
     "row_count_drop_pct_gt", "column_removed", "column_type_changed", "column_added",
-    "duplicate_keys", "null_keys", "column", "sum_change_pct_gt", "null_increase_gt",
+    "duplicate_keys", "key_column_duplicates", "null_keys", "column", "sum_change_pct_gt", "null_increase_gt",
     "any_change", "diff_error", "lineage_error",
     "changed_column", "changed_column_tag", "downstream_column_tag",
 }
@@ -288,6 +292,15 @@ def _match(
             if dup != bool(val):
                 return False, ""
             reasons.append(f"{diff.duplicate_keys_candidate} duplicate key(s) in candidate (base had {diff.duplicate_keys_base})")
+            continue
+        if cond == "key_column_duplicates":
+            hit = bool(diff.key_column_duplicates)
+            if hit != bool(val):
+                return False, ""
+            if hit:
+                cols = ", ".join(f"{c} ({n} duplicated value(s))" for c, n in sorted(diff.key_column_duplicates.items()))
+                reasons.append(f"key column(s) unique before the change now repeat: {cols}; "
+                               f"the key given was ({', '.join(diff.keys)})")
             continue
         if cond == "null_keys":
             new_nulls = diff.null_keys_candidate > diff.null_keys_base
