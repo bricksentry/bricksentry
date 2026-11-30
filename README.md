@@ -197,7 +197,7 @@ databricks bundle run bricksentry_mcp
 
 Agents connect to `https://<app-url>/mcp`. The kit starts the server with `--read-only`, which leaves out `preview_write`, so the app never writes. On any other host, `bricksentry mcp --transport streamable-http --port 8000` serves the same endpoint (on 127.0.0.1 unless you pass `--host`). To run it isolated, use the container image in [`deploy/container`](deploy/container/Dockerfile): non-root, config mounted read-only. [SECURITY.md](SECURITY.md) explains what bricksentry may reach over the network. Unity Catalog *MCP Services* are for servers hosted outside Databricks, so a Databricks App is the recommended way to run bricksentry inside it; see the [kit's README](deploy/databricks-app/README.md).
 
-### One install for Claude Code and Cursor (plugin)
+### One install for Claude Code, Codex and Cursor (plugin)
 
 The [bricksentry plugin](plugins/bricksentry) bundles the MCP server and the Agent Skill below, so an agent gets both the tools and the habit in one step:
 
@@ -206,7 +206,7 @@ The [bricksentry plugin](plugins/bricksentry) bundles the MCP server and the Age
 /plugin install bricksentry@bricksentry
 ```
 
-In Cursor, add the marketplace from this repository in the plugin settings. The plugin starts the pinned bricksentry release with [`uvx`](https://docs.astral.sh/uv/) and reads `bricksentry.yml` from your project; see the [plugin README](plugins/bricksentry/README.md) for the three setup steps.
+In Codex: `codex plugin marketplace add bricksentry/bricksentry`, then `codex plugin add bricksentry@bricksentry`. In Cursor, add the marketplace from this repository in the plugin settings. The plugin starts the pinned bricksentry release with [`uvx`](https://docs.astral.sh/uv/) and reads `bricksentry.yml` from your project; see the [plugin README](plugins/bricksentry/README.md) for the three setup steps.
 
 ### Teach your coding agent the habit (Agent Skill)
 

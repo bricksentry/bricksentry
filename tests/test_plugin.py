@@ -1,4 +1,4 @@
-"""The Claude Code / Cursor plugin in plugins/bricksentry stays in step with the package."""
+"""The Claude Code / Cursor / Codex plugin in plugins/bricksentry stays in step with the package."""
 
 import filecmp
 import json
@@ -8,6 +8,7 @@ from bricksentry import __version__
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "plugins" / "bricksentry"
+MANIFESTS = [PLUGIN / d / "plugin.json" for d in (".claude-plugin", ".cursor-plugin", ".codex-plugin")]
 
 
 def _json(p: Path) -> dict:
@@ -26,7 +27,7 @@ def test_skill_copy_is_identical():
 
 
 def test_versions_and_pins_match_the_release():
-    for m in (PLUGIN / ".claude-plugin" / "plugin.json", PLUGIN / ".cursor-plugin" / "plugin.json"):
+    for m in MANIFESTS:
         d = _json(m)
         assert d["name"] == "bricksentry" and d["version"] == __version__, m
         assert d["license"] == "Apache-2.0"
@@ -47,8 +48,35 @@ def test_marketplaces_point_at_the_plugin():
         assert (ROOT / entry["source"]).resolve() == PLUGIN.resolve()
 
 
+def test_codex_manifest_and_marketplace():
+    d = _json(PLUGIN / ".codex-plugin" / "plugin.json")
+    assert d["skills"] == "./skills/" and d["mcpServers"] == "./.mcp.json"
+    ui = d["interface"]
+    for f in ("displayName", "shortDescription", "developerName", "category"):
+        assert ui[f], f
+    assert len(ui["defaultPrompt"]) <= 3 and all(len(x) <= 128 for x in ui["defaultPrompt"])
+    assert ui["websiteURL"].startswith("https://")
+    m = _json(ROOT / ".agents" / "plugins" / "marketplace.json")
+    (entry,) = m["plugins"]
+    assert entry["name"] == "bricksentry" and entry["category"]
+    assert entry["source"]["source"] == "local"
+    assert (ROOT / entry["source"]["path"]).resolve() == PLUGIN.resolve()
+
+
+def test_icon_is_bundled_and_referenced():
+    icon = PLUGIN / "assets" / "icon.png"
+    assert icon.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+    refs = [
+        _json(PLUGIN / ".claude-plugin" / "plugin.json")["icon"],
+        _json(PLUGIN / ".cursor-plugin" / "plugin.json")["logo"],
+        _json(PLUGIN / ".codex-plugin" / "plugin.json")["interface"]["logo"],
+        _json(PLUGIN / ".codex-plugin" / "plugin.json")["interface"]["composerIcon"],
+    ]
+    assert all((PLUGIN / r).resolve() == icon.resolve() for r in refs)
+
+
 def test_plugin_keeps_secrets_and_extras_out():
-    text = "".join(p.read_text() for p in PLUGIN.rglob("*") if p.is_file())
+    text = "".join(p.read_text() for p in PLUGIN.rglob("*") if p.is_file() and p.suffix != ".png")
     for bad in ("dapi", "token\":", "hooks.slack.com"):
         assert bad not in text
     # No executables or hooks: the plugin only adds a skill and the MCP server.

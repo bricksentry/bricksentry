@@ -1,0 +1,43 @@
+{
+  "name": "bricksentry",
+  "version": "0.1.35",
+  "description": "Check every write to a Databricks table before it runs: preview on a clone, diff the data, Unity Catalog blast radius and a policy verdict. Adds the bricksentry MCP server and the bricksentry-safe-write skill.",
+  "author": {
+    "name": "bricksentry",
+    "url": "https://bricksentry.org"
+  },
+  "homepage": "https://bricksentry.org/docs/agents",
+  "repository": "https://github.com/bricksentry/bricksentry",
+  "license": "Apache-2.0",
+  "keywords": [
+    "databricks",
+    "delta-lake",
+    "unity-catalog",
+    "data-quality",
+    "mcp",
+    "ai-agents",
+    "safety"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "bricksentry",
+    "shortDescription": "Preview Databricks table writes before they run",
+    "longDescription": "Before an agent runs MERGE, UPDATE, DELETE, INSERT or CREATE OR REPLACE on a Delta table, bricksentry previews it on a clone, diffs the data, checks Unity Catalog downstream impact and returns a policy verdict: pass, warn, needs_human or block.",
+    "developerName": "bricksentry",
+    "category": "Data",
+    "capabilities": [
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://bricksentry.org",
+    "defaultPrompt": [
+      "Is this MERGE safe to run on my Databricks table?",
+      "What is downstream of this table?",
+      "How do I undo the last change to this table?"
+    ],
+    "brandColor": "#2346D9",
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png"
+  }
+}

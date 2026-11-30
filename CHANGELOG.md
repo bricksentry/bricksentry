@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **New: a plugin for Claude Code and Cursor** (`plugins/bricksentry`). It bundles the MCP server (started with `uvx` at the pinned release) and the `bricksentry-safe-write` skill. Install in Claude Code with `/plugin marketplace add bricksentry/bricksentry` and `/plugin install bricksentry@bricksentry`. Tests keep its skill copy and version pins in step with the package.
+- **New: a plugin for Claude Code, Codex and Cursor** (`plugins/bricksentry`). It bundles the MCP server (started with `uvx` at the pinned release) and the `bricksentry-safe-write` skill. Install in Claude Code with `/plugin marketplace add bricksentry/bricksentry` and `/plugin install bricksentry@bricksentry`. In Codex: `codex plugin marketplace add bricksentry/bricksentry` and `codex plugin add bricksentry@bricksentry`. The plugin carries the bricksentry icon. Tests keep its skill copy, version pins and three manifests in step with the package.
 
 ## 0.1.35 (2026-11-30)
 

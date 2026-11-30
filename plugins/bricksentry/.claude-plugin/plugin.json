@@ -18,5 +18,6 @@
     "mcp",
     "ai-agents",
     "safety"
-  ]
+  ],
+  "icon": "./assets/icon.png"
 }

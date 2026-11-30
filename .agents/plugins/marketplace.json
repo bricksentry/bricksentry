@@ -1,0 +1,20 @@
+{
+  "name": "bricksentry",
+  "interface": {
+    "displayName": "bricksentry"
+  },
+  "plugins": [
+    {
+      "name": "bricksentry",
+      "source": {
+        "source": "local",
+        "path": "./plugins/bricksentry"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Data"
+    }
+  ]
+}

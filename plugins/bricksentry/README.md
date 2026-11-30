@@ -1,4 +1,4 @@
-# bricksentry plugin for Claude Code and Cursor
+# bricksentry plugin for Claude Code, Codex and Cursor
 
 Checks every write to a Databricks table before it runs. The plugin adds two things to your coding agent:
 
@@ -14,11 +14,20 @@ Checks every write to a Databricks table before it runs. The plugin adds two thi
 /plugin install bricksentry@bricksentry
 ```
 
+**Codex** (CLI or desktop app)
+
+```
+codex plugin marketplace add bricksentry/bricksentry
+codex plugin add bricksentry@bricksentry
+```
+
+Start a new Codex session afterwards. `codex mcp list` should show `bricksentry`.
+
 **Cursor**: add the marketplace from this repository (`bricksentry/bricksentry`) in Cursor's plugin settings, or copy this folder to `~/.cursor/plugins/local/bricksentry`, then reload the window.
 
 ## Set up (once per project)
 
-1. **Install [uv](https://docs.astral.sh/uv/).** The plugin starts the server with `uvx`, which fetches the pinned bricksentry release by itself. If you'd rather use a `pip install "bricksentry[databricks,mcp]"`, change `uvx --from ... bricksentry mcp` in `.mcp.json` (Claude Code) or `mcp.json` (Cursor) to `bricksentry mcp`.
+1. **Install [uv](https://docs.astral.sh/uv/).** The plugin starts the server with `uvx`, which fetches the pinned bricksentry release by itself. If you'd rather use a `pip install "bricksentry[databricks,mcp]"`, change `uvx --from ... bricksentry mcp` in `.mcp.json` (Claude Code and Codex) or `mcp.json` (Cursor) to `bricksentry mcp`.
 2. **Sign in to Databricks** the usual way: a profile in `~/.databrickscfg` (`databricks auth login`) or the `DATABRICKS_HOST` and `DATABRICKS_TOKEN` environment variables.
 3. **Add a `bricksentry.yml` at the root of your project.** The server reads it from the folder your agent runs in. Create a starter with:
 
