@@ -1,0 +1,15 @@
+{
+  "name": "bricksentry",
+  "owner": {
+    "name": "bricksentry",
+    "url": "https://bricksentry.org"
+  },
+  "description": "bricksentry: change-safety checks for Databricks pipelines and AI agents.",
+  "plugins": [
+    {
+      "name": "bricksentry",
+      "source": "./plugins/bricksentry",
+      "description": "Check every write to a Databricks table before it runs: preview on a clone, diff the data, Unity Catalog blast radius and a policy verdict. Adds the bricksentry MCP server and the bricksentry-safe-write skill."
+    }
+  ]
+}

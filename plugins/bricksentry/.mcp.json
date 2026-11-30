@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "bricksentry": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "bricksentry[databricks,mcp]==0.1.35",
+        "bricksentry",
+        "mcp"
+      ]
+    }
+  }
+}

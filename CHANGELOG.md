@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **New: a plugin for Claude Code and Cursor** (`plugins/bricksentry`). It bundles the MCP server (started with `uvx` at the pinned release) and the `bricksentry-safe-write` skill. Install in Claude Code with `/plugin marketplace add bricksentry/bricksentry` and `/plugin install bricksentry@bricksentry`. Tests keep its skill copy and version pins in step with the package.
+
 ## 0.1.35 (2026-11-30)
 
 - **A key chosen too wide no longer hides duplicates.** In a Genie Code test of the new Agent Skill, the agent previewed a MERGE with `keys: [order_id, region]`, the MERGE's match columns. The MERGE inserted a second row for 25 existing order_ids; by the pair nothing repeated, so the preview said `pass`. bricksentry now also checks each column of a composite key that was unique before the change, and reports any that repeat after it (`key_column_duplicates` in the diff, and a warning in the summary). A new policy condition, `key_column_duplicates`, and rule, `key-column-duplicates`, act on it: `needs_human` in the built-in templates, `block` in `strict` and `agent-safe`. A column that already repeated (such as `order_id` in `[order_id, line_no]`) is never flagged. The extra cost is one grouped count per key column on the candidate, and on the base only when the candidate has repeats.
