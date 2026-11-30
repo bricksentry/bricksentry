@@ -25,11 +25,19 @@ names and arguments.
 2. **Keep the undo.** `rollback_plan(table)` and keep the returned `rollback_sql` in your reply,
    the PR or the job log. Do this before anything is applied.
 3. **Preview.** `preview_write(sql, target)` for a single statement that has not run yet.
-   Write `{{target}}` where the table name goes, or the full three-part name. The row diff needs
-   the table's key columns: either they're in `bricksentry.yml` under `tables:`, or pass
-   `keys=["order_id"]`. If you don't know the keys, ask the user; never guess, because a wrong
-   key makes every row look changed. For a pipeline change already built into candidate (dev or
-   PR) tables, use `assess_change(tables)` instead.
+   Write `{{target}}` where the table name goes, or the full three-part name. For a pipeline
+   change already built into candidate (dev or PR) tables, use `assess_change(tables)` instead.
+
+   **Get the key right; the verdict depends on it.** The key is the column or columns that
+   identify one row in the table *as it is now* (usually its business id, such as `order_id`).
+   If it's in `bricksentry.yml` under `tables:`, use that; otherwise pass `keys=[...]`.
+   - It is **not** the MERGE's `ON` columns. A MERGE that matches on `order_id AND region` can
+     insert a second row for an existing `order_id`; with `region` in the key, that duplicate is
+     invisible and the change looks like clean new rows.
+   - Check it before previewing: `SELECT COUNT(*), COUNT(DISTINCT order_id) FROM <table>` must give
+     equal counts. Use the smallest set of columns that passes. If no column is unique, or you're
+     unsure, ask the user. Never guess: a wrong key hides duplicates or makes every row look changed.
+   - Say which key you used when you report the verdict.
 4. **Decide.** `safe_to_ship(id)` with the `id` from step 3, then do exactly what `next_step` says:
    - `pass`: go ahead.
    - `warn`: go ahead, and put every warning in your reply or the PR description.
