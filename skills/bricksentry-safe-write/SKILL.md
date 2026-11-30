@@ -20,21 +20,27 @@ names and arguments.
 
 1. **Plan.** `whats_downstream(table)` before you edit. Note the owners and any downstream
    assets tagged `certified` or `pii`. Pass `columns=[...]` when you will change specific columns.
+   An empty list doesn't always mean nothing reads the table: Unity Catalog can take 10 to 15
+   minutes to record lineage for new tables and jobs. For a table created recently, say so.
 2. **Keep the undo.** `rollback_plan(table)` and keep the returned `rollback_sql` in your reply,
    the PR or the job log. Do this before anything is applied.
 3. **Preview.** `preview_write(sql, target)` for a single statement that has not run yet.
-   Write `{{target}}` where the table name goes, or the full three-part name. For a pipeline
-   change already built into candidate (dev or PR) tables, use `assess_change(tables)` instead.
+   Write `{{target}}` where the table name goes, or the full three-part name. The row diff needs
+   the table's key columns: either they're in `bricksentry.yml` under `tables:`, or pass
+   `keys=["order_id"]`. If you don't know the keys, ask the user; never guess, because a wrong
+   key makes every row look changed. For a pipeline change already built into candidate (dev or
+   PR) tables, use `assess_change(tables)` instead.
 4. **Decide.** `safe_to_ship(id)` with the `id` from step 3, then do exactly what `next_step` says:
    - `pass`: go ahead.
    - `warn`: go ahead, and put every warning in your reply or the PR description.
-   - `needs_human`: do not apply it. Show the user the report and who should review it
-     (`notify`), and wait for a person to approve.
+   - `needs_human`: do not apply it. Show the user the report and the reviewers listed in the
+     result's `notify` field (it's a field, not a tool), and wait for a person to approve.
    - `block`: do not apply it. Fix the causes in `rule_hits`, then preview again.
 5. **Apply** only after `pass` or `warn`, the same statement you previewed, unchanged. If you
    change the statement, preview it again.
 6. **Report** the verdict, the row counts (added, removed, changed), what is downstream, and
-   the `rollback_sql`.
+   the `rollback_sql`. `explain_diff(assessment_id)` turns the diff into plain sentences for a
+   PR description or a reviewer.
 
 ## Never
 
