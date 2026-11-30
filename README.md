@@ -197,6 +197,19 @@ databricks bundle run bricksentry_mcp
 
 Agents connect to `https://<app-url>/mcp`. The kit starts the server with `--read-only`, which leaves out `preview_write`, so the app never writes. On any other host, `bricksentry mcp --transport streamable-http --port 8000` serves the same endpoint (on 127.0.0.1 unless you pass `--host`). To run it isolated, use the container image in [`deploy/container`](deploy/container/Dockerfile): non-root, config mounted read-only. [SECURITY.md](SECURITY.md) explains what bricksentry may reach over the network. Unity Catalog *MCP Services* are for servers hosted outside Databricks, so a Databricks App is the recommended way to run bricksentry inside it; see the [kit's README](deploy/databricks-app/README.md).
 
+### Teach your coding agent the habit (Agent Skill)
+
+[`skills/bricksentry-safe-write`](skills/bricksentry-safe-write/SKILL.md) is an [Agent Skill](https://agentskills.io): a short instruction file that tells an agent to check every write to a production table with bricksentry first. It plans with `whats_downstream`, keeps the `rollback_plan`, previews with `preview_write`, and follows `safe_to_ship` exactly: it stops on `needs_human` and `block`, and never treats an error as a pass. The same folder works in any agent that supports Agent Skills. Copy it into the agent's skills folder:
+
+| Agent | Folder |
+|---|---|
+| Genie Code (Agent mode) | `/Workspace/.assistant/skills/` for everyone in the workspace, or `/Users/<you>/.assistant/skills/` for yourself |
+| Claude Code | `.claude/skills/` in your project, or `~/.claude/skills/` |
+| Codex | `.agents/skills/` |
+| Other agents | Their skills folder; the format is the same |
+
+The agent also needs a way to run the checks: the MCP server above, or, in a Databricks notebook, the Python functions in `bricksentry.agent_tools` ([setup](skills/bricksentry-safe-write/references/setup.md)).
+
 ## For data engineers: CLI and CI
 
 ```bash

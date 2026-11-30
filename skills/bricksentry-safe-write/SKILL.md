@@ -1,0 +1,71 @@
+---
+name: bricksentry-safe-write
+description: Check a data change with bricksentry before it reaches a production Delta table on Databricks. Use before running any INSERT, MERGE, UPDATE, DELETE or CREATE OR REPLACE TABLE against a production table, before merging a pipeline change that rewrites tables, and when asked whether a data change is safe to ship or how to undo one.
+license: Apache-2.0
+---
+
+# Safe writes with bricksentry
+
+bricksentry runs a write on a disposable clone of the table, diffs the result against
+production, checks Unity Catalog lineage for what reads the table, and applies the team's
+policy. It returns one verdict: `pass`, `warn`, `needs_human` or `block`. Rules decide the
+verdict, not a model, so follow it exactly.
+
+How to reach bricksentry depends on where you run: MCP tools, Python in a Databricks
+notebook, or the `bricksentry` CLI. See [references/setup.md](references/setup.md). The steps
+below use the MCP tool names; the Python functions in `bricksentry.agent_tools` have the same
+names and arguments.
+
+## The loop, for every write to a production table
+
+1. **Plan.** `whats_downstream(table)` before you edit. Note the owners and any downstream
+   assets tagged `certified` or `pii`. Pass `columns=[...]` when you will change specific columns.
+2. **Keep the undo.** `rollback_plan(table)` and keep the returned `rollback_sql` in your reply,
+   the PR or the job log. Do this before anything is applied.
+3. **Preview.** `preview_write(sql, target)` for a single statement that has not run yet.
+   Write `{{target}}` where the table name goes, or the full three-part name. For a pipeline
+   change already built into candidate (dev or PR) tables, use `assess_change(tables)` instead.
+4. **Decide.** `safe_to_ship(id)` with the `id` from step 3, then do exactly what `next_step` says:
+   - `pass`: go ahead.
+   - `warn`: go ahead, and put every warning in your reply or the PR description.
+   - `needs_human`: do not apply it. Show the user the report and who should review it
+     (`notify`), and wait for a person to approve.
+   - `block`: do not apply it. Fix the causes in `rule_hits`, then preview again.
+5. **Apply** only after `pass` or `warn`, the same statement you previewed, unchanged. If you
+   change the statement, preview it again.
+6. **Report** the verdict, the row counts (added, removed, changed), what is downstream, and
+   the `rollback_sql`.
+
+## Never
+
+- Never run a write on production before its preview verdict is `pass` or `warn`.
+- Never treat an error, a refusal or a missing verdict as `pass`. If bricksentry can't check a
+  change, a person decides. Say so plainly.
+- Never work around a verdict: don't edit `policy.yml`, `bricksentry.yml` or `agent_tables`,
+  split a statement, rename the target or switch tables to get a better answer.
+- Never run a `RESTORE` without showing the user what it also undoes. `check-last-change`
+  warns when newer writes landed after the change.
+- Never copy row values from production into your reply. bricksentry gives agents counts,
+  columns and verdicts on purpose.
+
+## What bricksentry refuses, and what to do instead
+
+- **DROP, TRUNCATE, ALTER, GRANT, or more than one statement:** preview one statement at a time.
+  Schema and permission changes need a person.
+- **A write wrapped in a CTE (`WITH ... INSERT`):** move the CTE into the statement's `SELECT`
+  (`INSERT INTO t WITH x AS (...) SELECT ...`).
+- **A table outside `agent_tables`:** you aren't allowed to check it. Ask the user; don't edit the list.
+- **Tables with column masks or row filters:** Databricks can't clone them, so they can't be
+  previewed. Tell the user and suggest previewing on the table that feeds it, or a dev copy.
+
+## After a pipeline has run
+
+To check a change that already landed, for example after a scheduled MERGE, run
+`bricksentry check-last-change <table>`. It compares the table before and after its latest data
+change and prints the verdict and the `RESTORE` to undo it.
+
+## Reading the CLI's exit code
+
+`bricksentry preview` exits 1 only at `--fail-on` (default `block`), so a `needs_human` verdict
+exits 0. Pass `--fail-on needs_human` in scripts, or read the verdict from `--format json`;
+don't rely on the exit code alone.
