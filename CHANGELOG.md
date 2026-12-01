@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **A skill-only plugin for Anthropic's plugin directory** (`plugins/bricksentry-skill`, name `bricksentry-safe-write`). The directory takes MCP servers that run on the user's computer only from Verified organizations, so this listing carries the Agent Skill alone; its README points to bricksentry's own marketplace for the full plugin with the MCP server.
+
 ## 0.1.36 (2026-12-01)
 
 Found by testing the new plugin end to end in Claude Code and Codex against Databricks Free Edition.

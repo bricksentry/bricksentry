@@ -1,0 +1,22 @@
+{
+  "name": "bricksentry-safe-write",
+  "displayName": "bricksentry safe write",
+  "version": "0.1.36",
+  "description": "Teaches your agent to check every write to a Databricks table with bricksentry before it runs: preview on a clone, read the data diff and Unity Catalog blast radius, and follow the policy verdict. Skill only; bricksentry itself runs through its CLI, a notebook, or its MCP server.",
+  "author": {
+    "name": "bricksentry",
+    "url": "https://bricksentry.org"
+  },
+  "homepage": "https://bricksentry.org/docs/agents",
+  "repository": "https://github.com/bricksentry/bricksentry",
+  "license": "Apache-2.0",
+  "keywords": [
+    "databricks",
+    "delta-lake",
+    "unity-catalog",
+    "data-quality",
+    "ai-agents",
+    "safety"
+  ],
+  "icon": ".claude-plugin/icon.png"
+}

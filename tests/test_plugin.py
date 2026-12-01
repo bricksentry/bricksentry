@@ -82,3 +82,24 @@ def test_plugin_keeps_secrets_and_extras_out():
     # No executables or hooks: the plugin only adds a skill and the MCP server.
     for d in ("bin", "hooks", "agents", "commands"):
         assert not (PLUGIN / d).exists()
+
+
+SKILL_PLUGIN = ROOT / "plugins" / "bricksentry-skill"
+
+
+def test_skill_only_plugin_for_the_claude_directory():
+    # Anthropic's directory takes local MCP servers only from Verified organizations, so
+    # it lists this skill-only plugin; the full plugin stays in our own marketplace.
+    # After editing skills/, run: cp -r skills plugins/bricksentry-skill/
+    cmp = filecmp.dircmp(ROOT / "skills", SKILL_PLUGIN / "skills")
+
+    def same(c: filecmp.dircmp) -> bool:
+        return not (c.left_only or c.right_only or c.diff_files) and all(same(s) for s in c.subdirs.values())
+
+    assert same(cmp), "plugins/bricksentry-skill/skills differs from skills/"
+    d = _json(SKILL_PLUGIN / ".claude-plugin" / "plugin.json")
+    assert d["version"] == __version__ and d["license"] == "Apache-2.0"
+    assert (SKILL_PLUGIN / d["icon"]).read_bytes()[:4] == b"\x89PNG"
+    # skill only: nothing that runs
+    for name in (".mcp.json", "mcp.json", "hooks", "commands", "agents", "bin", "scripts"):
+        assert not (SKILL_PLUGIN / name).exists(), name
