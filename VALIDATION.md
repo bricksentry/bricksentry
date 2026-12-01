@@ -309,7 +309,8 @@ The full list of changes is in [CHANGELOG.md](CHANGELOG.md).
 
 - Other clouds (AWS, Azure, GCP workspaces beyond Free Edition), classic compute, and workspaces with restricted
   system-table access.
-- Tables much larger than 2 million rows. See "What a check costs" in the README; for big tables use `sample_pct`.
+- Tables above 1 billion rows, and wide real-world tables at that size (the scale runs above used narrow synthetic
+  tables). See "What a check costs" in the README; for big tables use `sample_pct`.
 - A full `databricks bundle deploy` of the job template in a fresh workspace, and the container image outside CI.
 
 If you can run the notebook in one of these setups, a [validation report](https://github.com/bricksentry/bricksentry/issues/new?template=validation_report.yml)
