@@ -273,3 +273,19 @@ def test_engine_error_reaches_the_first_line(clock):
         b.query("MERGE INTO t USING (SELECT 1 AS a) s ON TRUE WHEN MATCHED THEN DELETE")
     first = str(e.value).splitlines()[0]
     assert "COLUMN_ALIASES_NOT_ALLOWED" in first and first.startswith("Databricks query FAILED: [")
+
+
+def test_installed_sdk_accepts_the_limits_through_config():
+    # Against the real SDK, without signing in: the Config attributes and the client's
+    # config= argument that _workspace_client relies on exist (CI runs the newest SDK;
+    # 0.122, 0.164 and 0.171 were checked by hand).
+    pytest.importorskip("databricks.sdk")
+    import inspect
+
+    from databricks.sdk import WorkspaceClient
+    from databricks.sdk.core import Config as SdkConfig
+
+    from bricksentry.backends.databricks_backend import _SDK_LIMITS
+
+    assert all(hasattr(SdkConfig, k) for k in _SDK_LIMITS)
+    assert "config" in inspect.signature(WorkspaceClient.__init__).parameters
