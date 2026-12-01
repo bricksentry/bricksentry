@@ -220,15 +220,22 @@ class Config:
                 warnings.warn(f"bricksentry config: {w}", UserWarning, stacklevel=2)
         return cfg
 
+    @staticmethod
+    def find_path() -> str | None:
+        """The config file Config.load() would read: $BRICKSENTRY_CONFIG, else
+        bricksentry.yml (or .yaml, .bricksentry.yml) in the current folder, else None."""
+        path = os.environ.get("BRICKSENTRY_CONFIG")
+        if path:
+            return path
+        for name in DEFAULT_CONFIG_NAMES:
+            if Path(name).exists():
+                return name
+        return None
+
     @classmethod
     def _load(cls, path: str | os.PathLike | None = None) -> Config:
         if path is None:
-            path = os.environ.get("BRICKSENTRY_CONFIG")
-        if path is None:
-            for name in DEFAULT_CONFIG_NAMES:
-                if Path(name).exists():
-                    path = name
-                    break
+            path = cls.find_path()
         if path is None:
             return cls()
         p = Path(path)

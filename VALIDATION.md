@@ -33,6 +33,12 @@ Please share what you see, especially from other clouds, classic compute and big
   row counts and Delta versions and that the pipeline's scheduled guard jobs didn't fire.
 - Workspace specifics (warehouse IDs, job IDs, users, internal table names) are left out on purpose.
 
+## The plugin in Claude Code and Codex on 0.1.35, and 0.1.36 (November 30, 2026)
+
+The plugin was installed from GitHub on a Mac (Claude Code 2.1.333, Codex CLI 0.172.0) against Databricks Free Edition, with a 1,000-row test table keyed on `order_id`. In both agents the server connected with its six tools, and the skill loaded by itself for a plain request ("Mark order 42 as shipped") that didn't mention bricksentry. Both agents called `whats_downstream` and `rollback_plan` first, previewed, got `pass` with exactly one row changed, and applied (Claude Code) or handed over (Codex) only the previewed statement. In Codex, the 25-row MERGE matching on `order_id AND region` with uppercase regions got `block`: 25 rows inserted instead of updated, 25 duplicate `order_id`s, `sum(amount)` up 2.5%. Codex didn't apply it and explained how to rewrite it. The same two statements from the CLI gave `pass` and `block`.
+
+Three problems, fixed in 0.1.36: with the warehouse stopped, a preview through Claude Code sent no reply for 34 minutes until Claude Code gave up (the agent applied nothing without a verdict, and the retry passed); Codex's shell sandbox couldn't use the Databricks sign-in, so the skill's own key check stopped the loop; and `safe_to_ship` told a direct write to "merge the pull request".
+
 ## Last policy rules on 0.1.33 (November 22, 2026)
 
 On the published 0.1.33, once Unity Catalog lineage had settled: a change to an upstream table returned `needs_human` from `certified-downstream` ("1 downstream asset(s) tagged certified"), with the right Undo. The table owner resolved from Unity Catalog, and the Slack message @-mentioned the mapped owner with that reason; a failing webhook still gave one status line without its URL. Every built-in policy rule has now fired on real Databricks except `dashboard-downstream`, which needs an AI/BI dashboard reading the table.

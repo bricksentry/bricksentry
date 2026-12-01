@@ -11,7 +11,7 @@ import re
 import time
 from typing import Any
 
-from bricksentry.backends.base import Backend
+from bricksentry.backends.base import Backend, time_left
 
 _INT_TYPES = {"BYTE", "SHORT", "INT", "LONG"}
 _FLOAT_TYPES = {"FLOAT", "DOUBLE", "DECIMAL"}
@@ -31,6 +31,8 @@ class DatabricksBackend(Backend):
         profile: str | None = None,
         client: Any = None,
         timeout_s: int = 600,
+        queue_timeout_s: int = 300,
+        start_timeout_s: int = 300,
         **_: Any,
     ):
         self.warehouse_id = warehouse_id or os.environ.get("DATABRICKS_WAREHOUSE_ID")
@@ -44,15 +46,73 @@ class DatabricksBackend(Backend):
                 from databricks.sdk import WorkspaceClient
             except ImportError as e:  # pragma: no cover
                 raise ImportError("Databricks backend needs `pip install bricksentry[databricks]`") from e
+            # The SDK retries failed HTTP calls for up to 5 minutes by default; keep each
+            # call's retries short so the time limits below stay meaningful.
+            kw: dict[str, Any] = {"retry_timeout_seconds": 90, "http_timeout_seconds": 60}
+            if profile:
+                kw["profile"] = profile
             try:
-                client = WorkspaceClient(profile=profile) if profile else WorkspaceClient()
+                client = WorkspaceClient(**kw)
             except Exception as e:
                 raise ValueError(_auth_help(e, profile)) from None
         self.client = client
-        self.timeout_s = timeout_s
+        self.timeout_s = timeout_s              # a query that is running
+        self.queue_timeout_s = queue_timeout_s  # a query waiting for the warehouse (starting or busy)
+        self.start_timeout_s = start_timeout_s  # waiting for a stopped warehouse to start
+        self._checked_at: float | None = None
 
     # --- execution ---------------------------------------------------------
+    def ensure_warehouse(self) -> None:
+        """Make sure the SQL warehouse is running before the first query (and again
+        after a quiet spell, since warehouses stop when idle). A stopped warehouse is
+        started; this waits at most ``start_timeout_s`` and then says so plainly,
+        instead of leaving queries queued with no answer. If the warehouse state can't
+        be read (no permission), queries go ahead: they start the warehouse themselves."""
+        now = time.monotonic()
+        if self._checked_at is not None and now - self._checked_at < 300:
+            return
+        api = getattr(self.client, "warehouses", None)
+        if api is None:
+            return
+        try:
+            state = _wh_state(api.get(self.warehouse_id))
+        except Exception as e:
+            if _looks_missing(e):
+                raise BricksentryQueryError(
+                    f"SQL warehouse {self.warehouse_id} was not found. Check backend.warehouse_id in "
+                    "bricksentry.yml (the ID is in the warehouse's Connection details).") from None
+            self._checked_at = now
+            return
+        if state in ("DELETED", "DELETING"):
+            raise BricksentryQueryError(f"SQL warehouse {self.warehouse_id} is {state.lower()}. "
+                                        "Set backend.warehouse_id in bricksentry.yml to a running warehouse.")
+        if state in ("STOPPED", "STOPPING"):
+            try:
+                api.start(self.warehouse_id)  # returns at once; we poll below
+            except Exception:
+                pass  # no permission to start it: the first query will try
+        limit = self.start_timeout_s
+        left = time_left()
+        if left is not None:
+            limit = max(0.0, min(limit, left))
+        end = time.monotonic() + limit
+        while state != "RUNNING":
+            if time.monotonic() >= end:
+                raise BricksentryQueryError(
+                    f"SQL warehouse {self.warehouse_id} is {state.lower()} and wasn't running after "
+                    f"{int(limit)}s, so nothing was checked. Start it in Databricks (SQL Warehouses), "
+                    "wait until it shows Running, then try again.")
+            time.sleep(3.0)
+            try:
+                state = _wh_state(api.get(self.warehouse_id))
+            except Exception:
+                break
+        self._checked_at = time.monotonic()
+
     def query(self, sql: str) -> list[dict[str, Any]]:
+        self._check_time()
+        self.ensure_warehouse()
+        self._check_time()
         api = self.client.statement_execution
         resp = api.execute_statement(
             statement=sql,
@@ -60,15 +120,32 @@ class DatabricksBackend(Backend):
             wait_timeout="30s",
             **self._format_kwargs(),
         )
-        deadline = time.monotonic() + self.timeout_s
+        start = time.monotonic()
+        running_since: float | None = None
         while _state(resp) in ("PENDING", "RUNNING"):
-            if time.monotonic() > deadline:
+            now = time.monotonic()
+            if _state(resp) == "RUNNING" and running_since is None:
+                running_since = now
+            problem = None
+            left = time_left()
+            if left is not None and left <= 0:
+                problem = ("bricksentry stopped at its time limit for this call, so nothing was decided. "
+                           "Try again; on a big table, set sample_pct in bricksentry.yml.")
+            elif running_since is None and now - start > self.queue_timeout_s:
+                problem = (f"The query waited {self.queue_timeout_s}s for SQL warehouse {self.warehouse_id} "
+                           "without starting: the warehouse is starting or busy with other queries. "
+                           "Try again in a minute.")
+            elif running_since is not None and now - running_since > self.timeout_s:
+                problem = f"Query timed out after running for {self.timeout_s}s"
+            if problem:
                 try:
                     api.cancel_execution(resp.statement_id)
-                finally:
-                    raise BricksentryQueryError(f"Query timed out after {self.timeout_s}s")
+                except Exception:
+                    pass
+                raise BricksentryQueryError(problem)
             time.sleep(1.0)
             resp = api.get_statement(resp.statement_id)
+        self._checked_at = time.monotonic()
 
         state = _state(resp)
         if state != "SUCCEEDED":
@@ -92,6 +169,13 @@ class DatabricksBackend(Backend):
                 break
             chunk = api.get_statement_result_chunk_n(resp.statement_id, nxt)
         return [{n: _convert(v, t) for n, v, t in zip(names, row, types, strict=False)} for row in rows]
+
+    @staticmethod
+    def _check_time() -> None:
+        left = time_left()
+        if left is not None and left <= 0:
+            raise BricksentryQueryError("bricksentry stopped at its time limit for this call, so nothing "
+                                        "was decided. Try again; on a big table, set sample_pct in bricksentry.yml.")
 
     @staticmethod
     def _format_kwargs() -> dict[str, Any]:
@@ -319,6 +403,16 @@ def _auth_help(e: Exception, profile: str | None) -> str:
         "or run `databricks auth login`. In a notebook, use the Python API (from bricksentry import Sentry) "
         "instead of calling the CLI in a subprocess, which can't use the notebook's credentials."
     )
+
+
+def _wh_state(info: Any) -> str:
+    st = getattr(info, "state", None)
+    return str(getattr(st, "value", st) or "UNKNOWN").upper()
+
+
+def _looks_missing(e: Exception) -> bool:
+    text = f"{type(e).__name__} {e}".lower()
+    return "does not exist" in text or "notfound" in text or "not found" in text or "not a valid endpoint" in text
 
 
 def _state(resp: Any) -> str:

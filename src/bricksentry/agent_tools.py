@@ -10,10 +10,13 @@ can read them and recover.
 from __future__ import annotations
 
 import functools
+import os
 from typing import Annotated, Any
 
 from bricksentry import agent_view
 from bricksentry.assess import Sentry
+from bricksentry.backends.base import time_limit
+from bricksentry.config import Config
 from bricksentry.explain import explain_diff as _explain_diff
 
 try:  # pydantic ships with the `mcp` extra; parameter descriptions are optional without it
@@ -30,9 +33,19 @@ def _desc(text: str):
 _SENTRY: Sentry | None = None
 
 
+NO_CONFIG = (
+    "No bricksentry.yml found in {cwd} and BRICKSENTRY_CONFIG is not set, so bricksentry doesn't know "
+    "which warehouse or tables to use and checked nothing. Start the agent from the project folder "
+    "that has bricksentry.yml, or set BRICKSENTRY_CONFIG to its full path. To make one: "
+    "`uvx --from bricksentry bricksentry init`."
+)
+
+
 def get_sentry() -> Sentry:
     global _SENTRY
     if _SENTRY is None:
+        if os.environ.get("BRICKSENTRY_REQUIRE_CONFIG") == "1" and Config.find_path() is None:
+            raise FileNotFoundError(NO_CONFIG.format(cwd=os.getcwd()))
         _SENTRY = Sentry()
     return _SENTRY
 
@@ -42,11 +55,29 @@ def set_sentry(sentry: Sentry | None) -> None:
     _SENTRY = sentry
 
 
+# Every tool call answers within this many seconds (env BRICKSENTRY_TOOL_TIMEOUT), so an
+# agent never waits on a stopped or busy warehouse with no reply. Below the plugin's
+# tool timeout for Codex (900 s); Claude Code waits longer.
+DEFAULT_TOOL_TIMEOUT_S = 600
+
+
+def tool_timeout_s() -> float | None:
+    raw = os.environ.get("BRICKSENTRY_TOOL_TIMEOUT", "").strip()
+    if not raw:
+        return DEFAULT_TOOL_TIMEOUT_S
+    try:
+        v = float(raw)
+    except ValueError:
+        return DEFAULT_TOOL_TIMEOUT_S
+    return v if v > 0 else None  # 0 or negative: no limit
+
+
 def _safe(fn):
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
         try:
-            return fn(*args, **kwargs)
+            with time_limit(tool_timeout_s()):
+                return fn(*args, **kwargs)
         except Exception as e:
             text = str(e).strip()
             line = text.splitlines()[0] if text else ""
@@ -235,13 +266,23 @@ def safe_to_ship(
         return {"error": f"unknown assessment id {assessment_id}"}
     _gate(s, "safe_to_ship", [t.table for t in a.tables])
     v = a.verdict.value
-    next_step = {
-        "pass": "Proceed: open or merge the pull request.",
-        "warn": "Proceed, but include the warnings in the pull request description.",
-        "needs_human": "Do not merge. Open the pull request with the report and request review from: "
-        + (", ".join(str(agent_view._plain(n)) for n in a.notify) or "a data owner") + ".",
-        "block": "Stop. Fix the blocking issues listed in rule_hits, rebuild the candidate and assess again.",
-    }[v]
+    who = ", ".join(str(agent_view._plain(n)) for n in a.notify) or "a data owner"
+    if s.was_previewed(a.id):  # a direct write checked with preview_write
+        next_step = {
+            "pass": "Proceed: run exactly the statement you previewed, unchanged.",
+            "warn": "Proceed: run exactly the statement you previewed, unchanged, and tell the user the warnings.",
+            "needs_human": "Do not run the write. Show the user the report and ask a person to review it: "
+            + who + ".",
+            "block": "Stop. Do not run the write. Fix the blocking issues listed in rule_hits and preview again.",
+        }[v]
+    else:
+        next_step = {
+            "pass": "Proceed: open or merge the pull request.",
+            "warn": "Proceed, but include the warnings in the pull request description.",
+            "needs_human": "Do not merge. Open the pull request with the report and request review from: "
+            + who + ".",
+            "block": "Stop. Fix the blocking issues listed in rule_hits, rebuild the candidate and assess again.",
+        }[v]
     return {
         "assessment_id": a.id,
         "safe_to_ship": v in ("pass", "warn"),

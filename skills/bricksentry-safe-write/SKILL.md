@@ -34,8 +34,12 @@ names and arguments.
    - It is **not** the MERGE's `ON` columns. A MERGE that matches on `order_id AND region` can
      insert a second row for an existing `order_id`; with `region` in the key, that duplicate is
      invisible and the change looks like clean new rows.
-   - Check it before previewing: `SELECT COUNT(*), COUNT(DISTINCT order_id) FROM <table>` must give
-     equal counts. Use the smallest set of columns that passes. If no column is unique, or you're
+   - A key from `bricksentry.yml` was chosen by the team: use it as is. If you choose the key
+     yourself, check it: `SELECT COUNT(*), COUNT(DISTINCT order_id) FROM <table>` must give equal
+     counts, using the smallest set of columns that passes. If you can't run SQL yourself (a
+     sandboxed shell often can't use the user's Databricks sign-in), preview with the key you
+     think is right and read `duplicate_keys_base` in the result: above 0 means the key doesn't
+     identify one row in the current table, so ask the user. If no column is unique, or you're
      unsure, ask the user. Never guess: a wrong key hides duplicates or makes every row look changed.
    - Say which key you used when you report the verdict. If the result has a
      `key-column-duplicates` hit, a column you included in the key was unique and now repeats:
@@ -47,7 +51,8 @@ names and arguments.
      result's `notify` field (it's a field, not a tool), and wait for a person to approve.
    - `block`: do not apply it. Fix the causes in `rule_hits`, then preview again.
 5. **Apply** only after `pass` or `warn`, the same statement you previewed, unchanged. If you
-   change the statement, preview it again.
+   change the statement, preview it again. If you have no way to run SQL on the workspace, give
+   the user that exact statement to run.
 6. **Report** the verdict, the row counts (added, removed, changed), what is downstream, and
    the `rollback_sql`. `explain_diff(assessment_id)` turns the diff into plain sentences for a
    PR description or a reviewer.
@@ -63,6 +68,15 @@ names and arguments.
   warns when newer writes landed after the change.
 - Never copy row values from production into your reply. bricksentry gives agents counts,
   columns and verdicts on purpose.
+
+## When a tool returns an error
+
+- **The SQL warehouse is stopped, starting or busy:** tell the user, and retry once after it shows
+  Running. Don't apply the write in the meantime.
+- **"No bricksentry.yml found":** the agent was started outside the project folder. Ask the user
+  to start it from the folder with `bricksentry.yml`, or to set `BRICKSENTRY_CONFIG`.
+- **A time limit was reached:** nothing was decided. Retry once; for a very large table, suggest
+  `sample_pct` in `bricksentry.yml`.
 
 ## What bricksentry refuses, and what to do instead
 

@@ -4,11 +4,50 @@ session and stays cheap enough for an agent to call in a loop."""
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import logging
+import time
 from abc import ABC, abstractmethod
+from collections.abc import Iterator
 from typing import Any
 
 log = logging.getLogger("bricksentry")
+
+# A time limit for the whole call (an agent tool call, say), shared by every query it
+# runs. None means no limit beyond each backend's own per-query timeouts.
+_DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar("bricksentry_deadline", default=None)
+
+
+class TimeLimitExceeded(TimeoutError):
+    pass
+
+
+@contextlib.contextmanager
+def time_limit(seconds: float | None) -> Iterator[None]:
+    """Every query inside the block stops (and is cancelled on the engine) once
+    ``seconds`` have passed, so a caller such as an AI agent always gets an answer."""
+    token = _DEADLINE.set(time.monotonic() + seconds if seconds and seconds > 0 else None)
+    try:
+        yield
+    finally:
+        _DEADLINE.reset(token)
+
+
+@contextlib.contextmanager
+def no_time_limit() -> Iterator[None]:
+    """For clean-up (dropping a clone) that must still run after the time limit hit."""
+    token = _DEADLINE.set(None)
+    try:
+        yield
+    finally:
+        _DEADLINE.reset(token)
+
+
+def time_left() -> float | None:
+    """Seconds left in the current time limit, or None when there is none."""
+    d = _DEADLINE.get()
+    return None if d is None else d - time.monotonic()
 
 NUMERIC_PREFIXES = (
     "tinyint", "smallint", "int", "bigint", "long", "short", "byte", "integer",

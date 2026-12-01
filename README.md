@@ -370,6 +370,8 @@ tables:
 policy: policy.yml            # or builtin:<template>, see "Policy templates" below
 ```
 
+**Waiting on the warehouse.** A stopped SQL warehouse is started before the first query; bricksentry waits for it up to `start_timeout_s`, lets a query wait for a busy warehouse up to `queue_timeout_s`, and lets it run up to `timeout_s` (defaults 300, 300 and 600 seconds; set them under `backend:`). Each MCP or agent tool call also answers within 10 minutes (`BRICKSENTRY_TOOL_TIMEOUT` in seconds, `0` for no limit): past a limit the query is cancelled and the tool says nothing was decided.
+
 **Without Unity Catalog** (local DuckDB work, tests, or other platforms), give the lineage in the config instead. Edges map a table to what reads from it; column edges and tags are optional:
 
 ```yaml

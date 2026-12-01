@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from bricksentry import governed
-from bricksentry.backends.base import Backend, make_backend
+from bricksentry.backends.base import Backend, make_backend, no_time_limit
 from bricksentry.config import Config
 from bricksentry.diff import diff_tables
 from bricksentry.explain import explain_columns, explain_diff, explain_impact
@@ -34,6 +34,8 @@ class Sentry:
         self.policy = policy or Policy(self.config.policy)
         self._assessments: dict[str, Assessment] = {}
         self._diffs: dict[str, TableDiff] = {}
+        self._previewed: set[str] = set()  # assessment ids that came from preview_write
+        self._swept: set[str] = set()  # scratch schemas already swept for old clones
 
     # --- building blocks --------------------------------------------------
     def diff(
@@ -224,6 +226,8 @@ class Sentry:
             raise ValueError(governed.preview_message(target, what))
         schema = ".".join(clone.split(".")[:-1])
         created = bool(schema and self.backend.ensure_schema(schema))
+        if schema and not created:
+            self._sweep(schema)
         try:
             self.backend.clone(target, clone)
         except Exception as e:
@@ -257,17 +261,41 @@ class Sentry:
             assessment = self.assess([target], diffs={target: diff})
         finally:
             if not keep:
-                self.backend.drop(clone)
-                if result != clone:
-                    try:
-                        self.backend.drop(result)
-                    except Exception:
-                        pass
+                with no_time_limit():  # drop the clone even when the call ran out of time
+                    self.backend.drop(clone)
+                    if result != clone:
+                        try:
+                            self.backend.drop(result)
+                        except Exception:
+                            pass
+        self._previewed.add(assessment.id)
         out = assessment.to_dict()
         out["preview"] = {"sandbox_table": result if keep else None, "executed_sql": rewritten}
         if created:
             out["preview"]["created_schema"] = schema
         return out
+
+    def was_previewed(self, assessment_id: str) -> bool:
+        """True when the assessment came from preview_write (a direct write, not a PR)."""
+        return assessment_id in self._previewed
+
+    def _sweep(self, schema: str, older_than_hours: float = 2.0) -> None:
+        """Once per schema per process: drop preview clones that a killed or aborted run
+        left behind (an agent that gives up on a tool call can stop the server mid-preview).
+        Only names matching preview_write's own clone pattern, older than two hours, so a
+        preview that is still running elsewhere is never touched. Failures are ignored."""
+        if schema in self._swept:
+            return
+        self._swept.add(schema)
+        from bricksentry.cleanup import drop_leftovers, find_leftovers
+
+        try:
+            old, _ = find_leftovers(self.backend, schema, older_than_hours=older_than_hours)
+            old = [t for t in old if "__preview_" in t.split(".")[-1]]
+            if old:
+                drop_leftovers(self.backend, old)
+        except Exception:
+            pass
 
     # --- alerts ---------------------------------------------------------------
     def check_change(

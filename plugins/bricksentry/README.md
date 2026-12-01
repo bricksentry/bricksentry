@@ -37,7 +37,13 @@ Start a new Codex session afterwards. `codex mcp list` should show `bricksentry`
 
    Then set `warehouse_id` (or the `DATABRICKS_WAREHOUSE_ID` environment variable), a `sandbox_schema` where clones may be created, and the key columns of the tables your agent will change. Listing those tables in `agent_tables` limits what the agent can check.
 
-**Without a `bricksentry.yml`, the server runs against an empty local DuckDB, not Databricks,** and every table lookup fails with "not found". If you see that, step 3 is missing.
+**Without a `bricksentry.yml`, the server checks nothing:** every tool answers "No bricksentry.yml found" until you start your agent from the folder that has one (or set `BRICKSENTRY_CONFIG` to its full path).
+
+## If a check is slow or fails
+
+- **The SQL warehouse was stopped.** bricksentry starts it and waits up to 5 minutes, then says so if it still isn't running. Starting it yourself in Databricks first makes the first check faster.
+- **Every tool call answers within 10 minutes**, even when the warehouse is busy; a call that runs out of time decides nothing. Change the limit with the `BRICKSENTRY_TOOL_TIMEOUT` environment variable (seconds). For very large tables, set `sample_pct` in `bricksentry.yml`.
+- **Codex:** the plugin gives the server 120 seconds to start and 900 seconds per tool call (Codex's own defaults are 10 and 60).
 
 ## Make the check mandatory
 

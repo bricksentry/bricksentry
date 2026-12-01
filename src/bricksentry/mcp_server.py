@@ -170,6 +170,24 @@ def http_app(transport: str, host: str, port: int, read_only: bool = False, toke
     return BearerAuth(app, token) if token else app
 
 
+def startup_line() -> str:
+    """One stderr line: which config and engine the server will use (clients log stderr)."""
+    from bricksentry.config import Config
+
+    path = Config.find_path()
+    if path is None:
+        return (f"bricksentry: no bricksentry.yml in {os.getcwd()} and BRICKSENTRY_CONFIG is not set; "
+                "tools will report this until one is found.")
+    try:
+        cfg = Config.load(path, warn=False)
+        kind = (cfg.backend or {}).get("type", "duckdb")
+        wh = (cfg.backend or {}).get("warehouse_id") or os.environ.get("DATABRICKS_WAREHOUSE_ID")
+        where = f", warehouse {wh}" if kind == "databricks" and wh else ""
+        return f"bricksentry: using {os.path.abspath(path)} ({kind}{where})"
+    except Exception as e:  # reported again by the first tool call
+        return f"bricksentry: could not read {path}: {str(e).splitlines()[0][:200] if str(e) else type(e).__name__}"
+
+
 def serve(
     transport: str = "stdio",
     host: str | None = None,
@@ -177,6 +195,10 @@ def serve(
     read_only: bool = False,
     insecure_no_auth: bool = False,
 ) -> None:
+    # An MCP server without a bricksentry.yml would quietly check an empty local
+    # database. Make every tool say so instead, and say at start-up what it will use.
+    os.environ.setdefault("BRICKSENTRY_REQUIRE_CONFIG", "1")
+    print(startup_line(), file=sys.stderr, flush=True)
     if transport == "stdio":
         build_server(read_only=read_only).run(transport="stdio")
         return

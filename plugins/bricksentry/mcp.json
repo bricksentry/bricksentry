@@ -4,10 +4,12 @@
       "command": "uvx",
       "args": [
         "--from",
-        "bricksentry[databricks,mcp]==0.1.35",
+        "bricksentry[databricks,mcp]==0.1.36",
         "bricksentry",
         "mcp"
-      ]
+      ],
+      "startup_timeout_sec": 120,
+      "tool_timeout_sec": 900
     }
   }
 }
