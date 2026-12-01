@@ -18,5 +18,8 @@
     "ai-agents",
     "safety"
   ],
-  "icon": ".claude-plugin/icon.png"
+  "icon": ".claude-plugin/icon.png",
+  "documentationUrl": "https://bricksentry.org/docs/agents",
+  "supportUrl": "https://github.com/bricksentry/bricksentry/issues",
+  "privacyPolicyUrl": "https://bricksentry.org/privacy"
 }
