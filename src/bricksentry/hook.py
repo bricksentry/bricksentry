@@ -126,11 +126,30 @@ def sql_from_mcp(tool_input: dict[str, Any]) -> list[str]:
     return out
 
 
+_HEREDOC = re.compile(
+    r"(?:cat|tee)\s*>{1,2}\s*(?P<path>\S+)\s*<<-?\s*(?P<q>['\"]?)(?P<tag>\w+)(?P=q)[^\n]*\n(?P<body>.*?)\n[ \t]*(?P=tag)\b",
+    re.S,
+)
+
+
+def _heredocs(command: str) -> tuple[str, dict[str, str]]:
+    """The command with heredoc bodies removed, and {file path: body} for files it writes
+    with ``cat > path <<'EOF'`` (so ``--json @path`` later in the same command can be read)."""
+    files: dict[str, str] = {}
+
+    def keep(m: re.Match) -> str:
+        files[m.group("path").strip("'\"")] = m.group("body")
+        return f"cat > {m.group('path')}"
+
+    return _HEREDOC.sub(keep, command), files
+
+
 def sql_from_bash(command: str) -> tuple[list[str], bool]:
     """(statements found, whether the command seems to run a write we couldn't extract)."""
     if not (_RUNNER.search(command) and _SQL_WRITE_ANYWHERE.search(command)):
         return [], False
     found: list[str] = []
+    command, files = _heredocs(command)
     try:
         tokens = shlex.split(command)
     except ValueError:
@@ -142,8 +161,11 @@ def sql_from_bash(command: str) -> tuple[list[str], bool]:
         elif "=" in tok and tok.split("=", 1)[0] in _SQL_FLAGS:
             val = tok.split("=", 1)[1]
         elif tok == "--json" and i + 1 < len(tokens):
+            raw = tokens[i + 1]
+            if raw.startswith("@"):
+                raw = files.get(raw[1:], "")
             try:
-                body = json.loads(tokens[i + 1])
+                body = json.loads(raw)
                 if isinstance(body, dict) and isinstance(body.get("statement"), str):
                     val = body["statement"]
             except Exception:
@@ -265,7 +287,8 @@ def decide_statement(sql: str, ctx: Context) -> Decision:
         return _deny(
             f"no preview of this exact statement on {target} in the last {int(max_age // 60)} minutes. Call "
             f"preview_write with this exact SQL and target {target} first, follow the verdict, then run the "
-            "statement unchanged."
+            "statement unchanged. If you just previewed it, the bricksentry server may be older than this hook "
+            "(0.1.37) and not record previews: update it, or ask the user."
         )
     verdict = entry.get("verdict")
     if verdict == "block":

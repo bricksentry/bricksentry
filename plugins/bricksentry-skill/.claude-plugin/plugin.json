@@ -1,7 +1,7 @@
 {
   "name": "bricksentry-safe-write",
   "displayName": "bricksentry safe write",
-  "version": "0.1.36",
+  "version": "0.1.37",
   "description": "Teaches your agent to check every write to a Databricks table with bricksentry before it runs: preview on a clone, read the data diff and Unity Catalog blast radius, and follow the policy verdict. Skill only; bricksentry itself runs through its CLI, a notebook, or its MCP server.",
   "author": {
     "name": "bricksentry",

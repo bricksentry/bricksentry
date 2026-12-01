@@ -258,3 +258,32 @@ def test_backticked_names_match_on_databricks(run):
                    "target": "main.sales.orders", "verdict": "pass", "base_version": None})
     e = ev(MCP_SQL, statement="DELETE FROM `main`.`sales`.`orders` WHERE x = 1")
     assert run(e, cfg=cfg, be=Versions(1)).kind == "context"
+
+
+def test_json_file_written_in_the_same_command_is_read(run):
+    stmt = "UPDATE sales.orders SET status = 'shipped' WHERE order_id <= 10"
+    body = json.dumps({"warehouse_id": "w1", "statement": stmt, "wait_timeout": "50s"})
+    cmd = (f"cat > /tmp/x/upd.json <<'EOF'\n{body}\nEOF\n"
+           "databricks api post /api/2.0/sql/statements --profile p --json @/tmp/x/upd.json")
+    assert run(ev("Bash", command=cmd)).kind == "deny"
+    add(stmt)
+    assert run(ev("Bash", command=cmd)).kind == "context"
+
+
+def test_json_file_from_elsewhere_still_asks(run):
+    cmd = "databricks api post /api/2.0/sql/statements --json @/tmp/x/upd.json  # UPDATE sales.orders SET a = 1"
+    assert run(ev("Bash", command=cmd)).kind == "ask"
+
+
+def test_deny_mentions_an_old_server():
+    from bricksentry import Config
+    from bricksentry.hook import decide
+    cfg = Config.from_dict({"sandbox_schema": "sandbox"})
+
+    class B:
+        def table_exists(self, t):
+            return True
+
+    d = decide(ev(MCP_SQL, statement="UPDATE sales.orders SET status = 'x'"), load_config=lambda c: cfg,
+               make_backend=lambda c: B())
+    assert d.kind == "deny" and "older than this hook" in d.reason

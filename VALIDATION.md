@@ -33,6 +33,15 @@ Please share what you see, especially from other clouds, classic compute and big
   row counts and Delta versions and that the pipeline's scheduled guard jobs didn't fire.
 - Workspace specifics (warehouse IDs, job IDs, users, internal table names) are left out on purpose.
 
+## The Claude Code hook before 0.1.37 (December 1, 2026)
+
+The PreToolUse hook (`bricksentry hook pre-tool-use`) and the MCP server were run from the unreleased branch in Claude Code on a Mac against Databricks Free Edition. The test used a 1,000-row table keyed on `order_id`, the `agent-safe` policy and the serverless starter warehouse. Claude ran SQL through the `databricks api post /api/2.0/sql/statements` command, so every write went through the hook.
+
+- **No preview:** asked to run `UPDATE ... SET status = 'shipped' WHERE order_id <= 10` without a preview, Claude Code didn't run it. The hook denied it ("no preview of this exact statement"). Claude previewed the exact statement (`pass`, 10 rows changed) and ran it unchanged; the hook let it through and 10 rows changed.
+- **Statement edited after its preview, `needs_human`, `block`, a table changed between preview and write, reads and sandbox writes, an edit of the ledger, and DROP:** each behaved as specified, with no unexpected prompts, as reported by the maintainer. The edited statement was denied, `needs_human` asked the user, `block` was denied, the changed table was denied, reads and sandbox writes were left alone, the ledger edit was denied, and DROP asked.
+- **A write the hook couldn't read was asked, not allowed.** Claude once wrote the request JSON to a file and sent it with `--json @file`; the hook couldn't see the statement and asked the user, who refused. Since 0.1.37 the hook also reads a JSON file written by `cat > file <<'EOF'` in the same command.
+- **Two servers.** With the released plugin still enabled next to the test server, previews from the released server (which keeps no ledger) didn't count, so the hook kept denying until Claude previewed with the test server. Since 0.1.37 the deny message says the server may be older than the hook.
+
 ## The plugin in Claude Code and Codex on 0.1.35, and 0.1.36 (November 30, 2026)
 
 The plugin was installed from GitHub on a Mac (Claude Code 2.1.333, Codex CLI 0.172.0) against Databricks Free Edition, with a 1,000-row test table keyed on `order_id`. In both agents the server connected with its six tools, and the skill loaded by itself for a plain request ("Mark order 42 as shipped") that didn't mention bricksentry. Both agents called `whats_downstream` and `rollback_plan` first, previewed, got `pass` with exactly one row changed, and applied (Claude Code) or handed over (Codex) only the previewed statement. In Codex, the 25-row MERGE matching on `order_id AND region` with uppercase regions got `block`: 25 rows inserted instead of updated, 25 duplicate `order_id`s, `sum(amount)` up 2.5%. Codex didn't apply it and explained how to rewrite it. The same two statements from the CLI gave `pass` and `block`.
@@ -272,6 +281,8 @@ the `RESTORE` and "failing this task so downstream tasks don't run".
 
 | Found in | Problem | Fixed in |
 |---|---|---|
+| The Claude Code hook before 0.1.37 | A write sent as `--json @file`, with the file written in the same command, couldn't be matched to its preview, so the user was asked | 0.1.37 |
+| The Claude Code hook before 0.1.37 | A preview from an older bricksentry server (no ledger) never satisfied the hook, and the deny message didn't say why | 0.1.37 (message) |
 | Fifteen untested areas on 0.1.32 | A tag added after a long-running process's first check of a table was never seen (owners and tags cached for the process's life) | 0.1.33 |
 | Scale and platform round on 0.1.31 | A column named `` `drop` `` was refused as a DROP | 0.1.32 |
 | Scale and platform round on 0.1.31 | Tables with column masks or row filters failed at the clone without saying why (Databricks refuses clones and time travel on them) | 0.1.32 (clear message up front) |
