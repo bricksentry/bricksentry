@@ -77,6 +77,10 @@ names and arguments.
   to start it from the folder with `bricksentry.yml`, or to set `BRICKSENTRY_CONFIG`.
 - **A time limit was reached:** nothing was decided. Retry once; for a very large table, suggest
   `sample_pct` in `bricksentry.yml`.
+- **A tool call is denied with "bricksentry: no preview of this exact statement" (Claude Code
+  hook):** call `preview_write` with that exact SQL and target, follow the verdict, then run the
+  statement unchanged. "changed since the preview" means preview again. Don't reword the statement
+  or run it another way to get past the hook.
 
 ## What bricksentry refuses, and what to do instead
 

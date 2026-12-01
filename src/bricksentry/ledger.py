@@ -1,0 +1,133 @@
+"""The preview ledger: a record of every ``preview_write``, for the Claude Code hook.
+
+Each preview appends one JSON line: the statement's fingerprint, the target table,
+the version of the table the preview ran against, the verdict and the time. The
+hook (``bricksentry hook pre-tool-use``) looks a write up here before it runs.
+
+The fingerprint ignores what can't change the meaning of a statement (whitespace,
+comments, keyword and identifier case, backticks around plain names, a trailing
+``;``) and keeps everything else, so a statement edited after its preview, even by
+one value, no longer matches.
+
+The ledger lives in ``~/.bricksentry/previews.jsonl`` (``BRICKSENTRY_LEDGER`` to
+move it). It records names, versions, verdicts and rule names, never table values.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import time
+from pathlib import Path
+from typing import Any
+
+PLACEHOLDER = "{{target}}"
+KEEP = 500  # entries kept when the file is compacted
+_COMPACT_AT = 1000
+
+
+def path() -> Path:
+    return Path(os.environ.get("BRICKSENTRY_LEDGER") or "~/.bricksentry/previews.jsonl").expanduser()
+
+
+def norm_table(name: str) -> str:
+    return name.replace("`", "").replace('"', "").strip().lower()
+
+
+def normalize(sql: str, target: str | None = None, dialect: str = "databricks") -> str | None:
+    """The statement in a canonical form, or None if it can't be parsed as exactly one statement."""
+    import sqlglot
+    from sqlglot import exp
+
+    body = sql.strip()
+    if target and PLACEHOLDER in body:
+        body = body.replace(PLACEHOLDER, target)
+    body = body.rstrip().rstrip(";").strip()
+    try:
+        trees = [t for t in sqlglot.parse(body, read=dialect) if t is not None]
+    except Exception:
+        return None
+    if len(trees) != 1:
+        return None
+
+    def unquote(node):
+        if isinstance(node, exp.Identifier) and node.quoted and re.fullmatch(r"[A-Za-z_]\w*", node.name or ""):
+            node.set("quoted", False)
+        return node
+
+    try:
+        tree = trees[0].transform(unquote)
+        return tree.sql(dialect=dialect, normalize=True, comments=False)
+    except Exception:
+        return None
+
+
+def fingerprint(sql: str, target: str | None = None, dialect: str = "databricks") -> str | None:
+    canon = normalize(sql, target, dialect)
+    if canon is None:
+        return None
+    return hashlib.sha256(canon.encode()).hexdigest()
+
+
+def record(entry: dict[str, Any]) -> None:
+    """Append one preview. Never raises: a ledger problem must not fail a preview."""
+    try:
+        p = path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        line = json.dumps(entry, default=str, sort_keys=True) + "\n"
+        fd = os.open(p, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        try:
+            os.write(fd, line.encode())
+        finally:
+            os.close(fd)
+        _maybe_compact(p)
+    except Exception:
+        pass
+
+
+def _maybe_compact(p: Path) -> None:
+    try:
+        lines = p.read_text().splitlines()
+    except Exception:
+        return
+    if len(lines) <= _COMPACT_AT:
+        return
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text("\n".join(lines[-KEEP:]) + "\n")
+    os.chmod(tmp, 0o600)
+    os.replace(tmp, p)
+
+
+def entries() -> list[dict[str, Any]]:
+    try:
+        text = path().read_text()
+    except Exception:
+        return []
+    out = []
+    for line in text.splitlines():
+        try:
+            d = json.loads(line)
+        except Exception:
+            continue
+        if isinstance(d, dict):
+            out.append(d)
+    return out
+
+
+def find(fp: str, target: str, max_age_s: float, now: float | None = None) -> dict[str, Any] | None:
+    """The newest preview of this exact statement on this table, no older than ``max_age_s``."""
+    now = time.time() if now is None else now
+    t = norm_table(target)
+    for d in reversed(entries()):
+        if d.get("fingerprint") != fp or norm_table(str(d.get("target", ""))) != t:
+            continue
+        try:
+            age = now - float(d.get("ts", 0))
+        except Exception:
+            continue
+        if 0 <= age <= max_age_s:
+            return d
+        return None  # the newest match is too old (or from the future): a fresh preview is needed
+    return None

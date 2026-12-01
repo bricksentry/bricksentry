@@ -42,8 +42,10 @@ DEFAULT_CONFIG_NAMES = ("bricksentry.yml", "bricksentry.yaml", ".bricksentry.yml
 TOP_LEVEL_KEYS = {
     "backend", "sandbox_schema", "candidate_pattern", "sample_pct", "sample_guard",
     "assessment_store", "max_samples", "lineage", "tables", "policy", "notify", "agent_tables", "float_tolerance",
+    "hook",
 }
 TABLE_KEYS = {"keys", "key", "segment_by", "paths", "candidate", "measures"}
+HOOK_KEYS = {"enabled", "max_age_minutes", "check_version", "sql_tools"}
 NOTIFY_KEYS = {"on", "slack_webhook", "teams_webhook", "mentions", "run_url"}
 LINEAGE_KEYS = {
     "type", "depth", "lookback_days", "lineage_table", "tables_table", "tags_table", "max_nodes",
@@ -94,6 +96,7 @@ def config_warnings(data: dict[str, Any]) -> list[str]:
     w = _unknown("bricksentry.yml", data, TOP_LEVEL_KEYS)
     w += _unknown("notify", _notify(data.get("notify")), NOTIFY_KEYS)
     w += _unknown("lineage", data.get("lineage"), LINEAGE_KEYS)
+    w += _unknown("hook", data.get("hook"), HOOK_KEYS)
     for name, spec in (data.get("tables") or {}).items() if isinstance(data.get("tables"), dict) else []:
         w += _unknown(f"tables.{name}", spec, TABLE_KEYS)
         if isinstance(spec, dict) and not (spec.get("keys") or spec.get("key")):
@@ -161,6 +164,7 @@ class Config:
     notify: dict[str, Any] = field(default_factory=dict)
     agent_tables: list[str] | None = None  # tables an agent may assess or preview (globs); None = all
     float_tolerance: float | None = None  # opt-in relative tolerance for FLOAT/DOUBLE compares
+    hook: dict[str, Any] = field(default_factory=dict)  # Claude Code hook settings (see bricksentry.hook)
     root: Path = field(default_factory=Path.cwd)
     warnings: list[str] = field(default_factory=list)
 
@@ -206,6 +210,7 @@ class Config:
             notify=_notify(data.get("notify")),
             agent_tables=_agent_tables(data.get("agent_tables")),
             float_tolerance=_tolerance(data.get("float_tolerance")),
+            hook=dict(data.get("hook") or {}),
             root=root,
             warnings=config_warnings(data),
         )

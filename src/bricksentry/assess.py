@@ -269,11 +269,36 @@ class Sentry:
                         except Exception:
                             pass
         self._previewed.add(assessment.id)
+        self._record_preview(sql, target, diff, assessment)
         out = assessment.to_dict()
         out["preview"] = {"sandbox_table": result if keep else None, "executed_sql": rewritten}
         if created:
             out["preview"]["created_schema"] = schema
         return out
+
+    def _record_preview(self, sql: str, target: str, diff: TableDiff, assessment: Assessment) -> None:
+        """Note the preview in the ledger the Claude Code hook reads. Never fails the preview."""
+        try:
+            import time
+
+            from bricksentry import ledger
+
+            dialect = "duckdb" if getattr(self.backend, "name", "") == "duckdb" else "databricks"
+            fp = ledger.fingerprint(sql, target, dialect)
+            if fp is None:
+                return
+            ledger.record({
+                "ts": time.time(),
+                "fingerprint": fp,
+                "target": ledger.norm_table(target),
+                "base_version": (diff.pinned_versions or {}).get("base"),
+                "verdict": assessment.verdict.value,
+                "id": assessment.id,
+                "rules": sorted({h.rule for h in assessment.hits}),
+                "added": diff.added_rows, "removed": diff.removed_rows, "changed": diff.changed_rows,
+            })
+        except Exception:
+            pass
 
     def was_previewed(self, assessment_id: str) -> bool:
         """True when the assessment came from preview_write (a direct write, not a PR)."""

@@ -79,9 +79,11 @@ def test_plugin_keeps_secrets_and_extras_out():
     text = "".join(p.read_text() for p in PLUGIN.rglob("*") if p.is_file() and p.suffix != ".png")
     for bad in ("dapi", "token\":", "hooks.slack.com"):
         assert bad not in text
-    # No executables or hooks: the plugin only adds a skill and the MCP server.
-    for d in ("bin", "hooks", "agents", "commands"):
+    # No executables, agents or commands: the plugin adds a skill, the MCP server and one
+    # PreToolUse hook (the bricksentry release itself, pinned), nothing else.
+    for d in ("bin", "agents", "commands"):
         assert not (PLUGIN / d).exists()
+    assert sorted(p.name for p in (PLUGIN / "hooks").iterdir()) == ["hooks.json"]
 
 
 SKILL_PLUGIN = ROOT / "plugins" / "bricksentry-skill"
@@ -108,3 +110,18 @@ def test_skill_only_plugin_for_the_claude_directory():
     # skill only: nothing that runs
     for name in (".mcp.json", "mcp.json", "hooks", "commands", "agents", "bin", "scripts"):
         assert not (SKILL_PLUGIN / name).exists(), name
+
+
+def test_hook_is_pinned_to_the_release():
+    d = _json(PLUGIN / "hooks" / "hooks.json")
+    (entry,) = d["hooks"]["PreToolUse"]
+    (h,) = entry["hooks"]
+    assert h["type"] == "command" and h["command"] == "uvx"
+    assert f"bricksentry[databricks]=={__version__}" in h["args"]
+    assert h["args"][-3:] == ["bricksentry", "hook", "pre-tool-use"]
+    import re
+
+    for tool in ("Bash", "Write", "Edit", "mcp__databricks__execute_sql", "mcp__plugin_bricksentry_bricksentry__x"):
+        assert re.search(entry["matcher"], tool), tool
+    for tool in ("Read", "Grep", "WebFetch", "BashOutput"):
+        assert not re.search(entry["matcher"], tool), tool

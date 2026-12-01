@@ -1,0 +1,369 @@
+"""``bricksentry hook pre-tool-use``: a Claude Code PreToolUse hook that makes the check
+mandatory.
+
+Claude Code runs it before a tool call and passes the call as JSON on stdin. When the
+call runs SQL against Databricks (a SQL tool of an MCP server, or the ``databricks`` /
+``dbsqlcli`` command line) and the SQL writes to an existing table, the hook looks the
+exact statement up in the preview ledger (see ``bricksentry.ledger``):
+
+==============================================  ==========================================
+What the hook finds                             What it does
+==============================================  ==========================================
+Not a write, or not a Databricks SQL call       nothing (the normal permission flow)
+A write to the sandbox schema                   nothing
+A matching preview: pass or warn, table          nothing; the verdict is added as context
+unchanged since
+A matching preview: needs_human                 ask: the user approves or refuses
+A matching preview: block                       deny, with the rules that fired
+No preview, a different statement, or a          deny: preview this exact statement first
+preview older than ``max_age_minutes``
+The table changed since the preview             deny: preview again
+DROP, TRUNCATE, ALTER, GRANT, REVOKE,            ask (these can't be previewed)
+VACUUM, RESTORE
+SQL it can't read, or several statements        ask
+A write in a shell command it can't take apart  ask
+Its own error, or the table version can't be     ask
+read
+An edit of the ledger file                      deny
+==============================================  ==========================================
+
+It never approves a call Claude Code would otherwise ask about. It reads
+``bricksentry.yml`` from the folder Claude Code runs in, and does nothing without one.
+
+Settings (all optional), under ``hook:`` in bricksentry.yml::
+
+    hook:
+      enabled: true            # false turns the hook off for this project
+      max_age_minutes: 30      # how long a preview stays valid
+      check_version: true      # deny when the table changed since the preview
+      sql_tools: []            # extra regexes for MCP tool names that run SQL
+
+What it can't see: SQL run from a Python file or notebook (``spark.sql``), or through a
+tool it doesn't recognise. For a guarantee, give the agent's Databricks identity no
+write access to production tables (README: "Agents can't write to production").
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import sys
+import threading
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from bricksentry import ledger
+from bricksentry.preview import _WRITE_RE, SAFE_ALTERNATIVES, _masked, statement_head
+
+# MCP tools that run SQL. Matched against the full tool name, e.g.
+# mcp__databricks__execute_sql or mcp__plugin_x_dbsql__run_query.
+DEFAULT_SQL_TOOLS = [r"(?i)^mcp__.*(databricks|dbsql|sql|spark).*__.*(sql|query|statement|execute|run)"]
+SQL_FIELDS = ("statement", "sql", "query", "sql_query", "sql_statement", "command", "code")
+
+_RUNNER = re.compile(r"\b(databricks|dbsqlcli|dbsql)\b", re.I)
+_SQL_WRITE_ANYWHERE = re.compile(
+    r"\b(INSERT\s+(INTO|OVERWRITE)|MERGE\s+INTO|UPDATE\s+[`\"\w.\-]+\s+SET|DELETE\s+FROM|"
+    r"CREATE\s+OR\s+REPLACE\s+TABLE|REPLACE\s+TABLE|DROP\s+TABLE|TRUNCATE\s+TABLE|ALTER\s+TABLE|"
+    r"RESTORE\s+TABLE|VACUUM|GRANT|REVOKE)\b",
+    re.I,
+)
+_SQL_START = re.compile(
+    r"^\s*(SELECT|WITH|INSERT|MERGE|UPDATE|DELETE|CREATE|REPLACE|DROP|TRUNCATE|ALTER|GRANT|REVOKE|"
+    r"VACUUM|RESTORE|DESCRIBE|SHOW|OPTIMIZE|EXPLAIN|USE|SET|COPY)\b",
+    re.I,
+)
+_DESTRUCTIVE = re.compile(r"^\s*(DROP|TRUNCATE|ALTER|GRANT|REVOKE|VACUUM|RESTORE)\b", re.I)
+_SQL_FLAGS = {"-e", "--execute", "-q", "--query", "--sql", "--statement"}
+_OWN_TOOL = re.compile(r"(?i)^mcp__(plugin_bricksentry_)?bricksentry__")
+_EDIT_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
+
+ORDER = {None: 0, "context": 1, "ask": 2, "deny": 3}
+
+
+class Decision:
+    def __init__(self, kind: str | None, reason: str = ""):
+        self.kind, self.reason = kind, reason
+
+    def output(self) -> dict[str, Any] | None:
+        if self.kind is None:
+            return None
+        out: dict[str, Any] = {"hookEventName": "PreToolUse"}
+        if self.kind == "context":
+            out["additionalContext"] = self.reason
+        else:
+            out["permissionDecision"] = self.kind
+            out["permissionDecisionReason"] = self.reason
+        return {"hookSpecificOutput": out}
+
+
+NOTHING = Decision(None)
+
+
+def _ask(reason: str) -> Decision:
+    return Decision("ask", "bricksentry: " + reason)
+
+
+def _deny(reason: str) -> Decision:
+    return Decision("deny", "bricksentry: " + reason)
+
+
+# ---- finding the SQL in a tool call ------------------------------------------
+
+
+def _looks_like_sql(s: Any) -> bool:
+    return isinstance(s, str) and bool(_SQL_START.match(statement_head(s)))
+
+
+def sql_from_mcp(tool_input: dict[str, Any]) -> list[str]:
+    out = []
+    for k in SQL_FIELDS:
+        v = tool_input.get(k)
+        if _looks_like_sql(v):
+            out.append(v)
+    return out
+
+
+def sql_from_bash(command: str) -> tuple[list[str], bool]:
+    """(statements found, whether the command seems to run a write we couldn't extract)."""
+    if not (_RUNNER.search(command) and _SQL_WRITE_ANYWHERE.search(command)):
+        return [], False
+    found: list[str] = []
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return [], True
+    for i, tok in enumerate(tokens):
+        val = None
+        if tok in _SQL_FLAGS and i + 1 < len(tokens):
+            val = tokens[i + 1]
+        elif "=" in tok and tok.split("=", 1)[0] in _SQL_FLAGS:
+            val = tok.split("=", 1)[1]
+        elif tok == "--json" and i + 1 < len(tokens):
+            try:
+                body = json.loads(tokens[i + 1])
+                if isinstance(body, dict) and isinstance(body.get("statement"), str):
+                    val = body["statement"]
+            except Exception:
+                pass
+        if val and _looks_like_sql(val):
+            found.append(val)
+    return found, not found
+
+
+# ---- deciding one statement -----------------------------------------------------
+
+
+class Context:
+    """Lazy access to the project's config and backend."""
+
+    def __init__(self, cwd: str | None, load_config: Callable | None = None, make_backend: Callable | None = None,
+                 time_limit_s: float = 45.0):
+        self.cwd = cwd
+        self._load_config = load_config
+        self._make_backend = make_backend
+        self._config = None
+        self._backend = None
+        self.time_limit_s = time_limit_s
+
+    @property
+    def config(self):
+        if self._config is None:
+            if self._load_config:
+                self._config = self._load_config(self.cwd)
+            else:
+                self._config = _load_project_config(self.cwd)
+        return self._config
+
+    def backend(self):
+        if self._backend is None:
+            if self._make_backend:
+                self._backend = self._make_backend(self.config)
+            else:
+                from bricksentry.backends.base import make_backend
+
+                self._backend = make_backend(self.config.backend)
+        return self._backend
+
+    def call(self, fn: Callable, *args):
+        """Run a backend call with a time limit. Returns (ok, value)."""
+        box: dict[str, Any] = {}
+
+        def run():
+            try:
+                box["v"] = fn(*args)
+            except Exception as e:  # noqa: BLE001
+                box["e"] = e
+
+        t = threading.Thread(target=run, daemon=True)
+        t.start()
+        t.join(self.time_limit_s)
+        if t.is_alive() or "e" in box:
+            return False, None
+        return True, box.get("v")
+
+
+def _load_project_config(cwd: str | None):
+    from bricksentry.config import DEFAULT_CONFIG_NAMES, Config
+
+    env = os.environ.get("BRICKSENTRY_CONFIG")
+    if env:
+        return Config.load(env, warn=False)
+    base = Path(cwd or os.getcwd())
+    for name in DEFAULT_CONFIG_NAMES:
+        p = base / name
+        if p.exists():
+            return Config.load(p, warn=False)
+    return None
+
+
+def _setting(cfg, key: str, default):
+    h = getattr(cfg, "hook", None) or {}
+    v = h.get(key, default)
+    return default if v is None else v
+
+
+def _dialect(cfg) -> str:
+    return "duckdb" if str((cfg.backend or {}).get("type", "")).lower() == "duckdb" else "databricks"
+
+
+def _summary(entry: dict[str, Any]) -> str:
+    rules = ", ".join(entry.get("rules") or []) or "none"
+    return (f"preview {entry.get('id')}: {entry.get('added', '?')} added, {entry.get('removed', '?')} removed, "
+            f"{entry.get('changed', '?')} changed; rules: {rules}")
+
+
+def decide_statement(sql: str, ctx: Context) -> Decision:
+    cfg = ctx.config
+    masked = _masked(sql.strip().rstrip().rstrip(";"), idents=True)
+    if any(";" in m for m in masked):
+        return _ask("this runs more than one SQL statement, so it can't be matched to a preview. Run and preview "
+                    "each write separately.")
+    head = statement_head(masked[0])
+    d = _DESTRUCTIVE.match(head)
+    if d:
+        hint = SAFE_ALTERNATIVES.get(d.group(1).upper(), "")
+        return _ask(f"{d.group(1).upper()} can't be previewed, so a person should confirm it. {hint}".strip())
+    m = _WRITE_RE.match(statement_head(sql))
+    if not m:
+        return NOTHING  # a read, or a statement that creates a new table
+    target = ledger.norm_table(m.group("target"))
+    sandbox = ledger.norm_table(cfg.sandbox_schema or "")
+    if sandbox and target.startswith(sandbox + "."):
+        return NOTHING
+    fp = ledger.fingerprint(sql, target, _dialect(cfg))
+    if fp is None:
+        return _ask(f"couldn't read this statement on {target}, so it can't be matched to a preview.")
+    max_age = float(_setting(cfg, "max_age_minutes", 30)) * 60
+    entry = ledger.find(fp, target, max_age)
+    if entry is None:
+        ok, exists = ctx.call(lambda: ctx.backend().table_exists(target))
+        if ok and exists is False:
+            return NOTHING  # a write that creates a new table: nothing to compare against
+        return _deny(
+            f"no preview of this exact statement on {target} in the last {int(max_age // 60)} minutes. Call "
+            f"preview_write with this exact SQL and target {target} first, follow the verdict, then run the "
+            "statement unchanged."
+        )
+    verdict = entry.get("verdict")
+    if verdict == "block":
+        return _deny(f"the preview of this statement was BLOCKED ({_summary(entry)}). Don't run it; tell the user "
+                     "why and what would need to change.")
+    if verdict == "needs_human":
+        return _ask(f"the preview says NEEDS_HUMAN ({_summary(entry)}). Approve only if you've reviewed this change.")
+    if verdict not in ("pass", "warn"):
+        return _ask(f"the preview has an unknown verdict {verdict!r}.")
+    base = entry.get("base_version")
+    if bool(_setting(cfg, "check_version", True)) and base is not None:
+        ok, now = ctx.call(lambda: ctx.backend().current_version(target))
+        if not ok or now is None:
+            return _ask(f"couldn't confirm {target} is unchanged since the preview (version {base}).")
+        if int(now) != int(base):
+            return _deny(f"{target} changed since the preview (version {base} -> {now}). Preview the statement "
+                         "again before running it.")
+    return Decision("context", f"bricksentry: this write matches a preview that got {verdict.upper()} "
+                               f"({_summary(entry)}).")
+
+
+# ---- the hook ------------------------------------------------------------------
+
+
+def _is_ledger(p: str | None, cwd: str | None) -> bool:
+    if not p:
+        return False
+    try:
+        q = Path(p).expanduser()
+        if not q.is_absolute():
+            q = Path(cwd or os.getcwd()) / q
+        return q.resolve() == ledger.path().resolve()
+    except Exception:
+        return False
+
+
+def decide(event: dict[str, Any], load_config: Callable | None = None, make_backend: Callable | None = None,
+           time_limit_s: float = 45.0) -> Decision:
+    tool = str(event.get("tool_name") or "")
+    ti = event.get("tool_input") or {}
+    if not isinstance(ti, dict):
+        return NOTHING
+    cwd = event.get("cwd")
+
+    # The ledger is written by bricksentry only; an agent editing it could fake a preview.
+    if tool in _EDIT_TOOLS and (_is_ledger(ti.get("file_path"), cwd) or _is_ledger(ti.get("notebook_path"), cwd)):
+        return _deny("the preview ledger is written by bricksentry only.")
+    if tool == "Bash":
+        cmd = str(ti.get("command") or "")
+        name = ledger.path().name
+        if name in cmd or str(ledger.path()) in cmd:
+            return _deny("the preview ledger is written by bricksentry only.")
+
+    if _OWN_TOOL.match(tool):
+        return NOTHING
+
+    statements: list[str] = []
+    unparsed = False
+    ctx = Context(cwd, load_config, make_backend, time_limit_s)
+    if tool == "Bash":
+        statements, unparsed = sql_from_bash(str(ti.get("command") or ""))
+    elif tool.startswith("mcp__"):
+        statements = sql_from_mcp(ti)
+        if not statements:
+            return NOTHING
+        if not any(re.search(p, tool) for p in DEFAULT_SQL_TOOLS):
+            cfg = ctx.config
+            extra = [str(p) for p in (_setting(cfg, "sql_tools", []) or [])] if cfg is not None else []
+            if not any(re.search(p, tool) for p in extra):
+                return NOTHING
+    else:
+        return NOTHING
+    if not statements and not unparsed:
+        return NOTHING
+
+    cfg = ctx.config
+    if cfg is None or not bool(_setting(cfg, "enabled", True)):
+        return NOTHING
+    if unparsed:
+        return _ask("this command seems to run a SQL write, but the statement can't be taken out of it to match a "
+                    "preview. Run the statement through a SQL tool, or have a person confirm it.")
+    worst = NOTHING
+    for sql in statements:
+        d = decide_statement(sql, ctx)
+        if ORDER[d.kind] > ORDER[worst.kind]:
+            worst = d
+    return worst
+
+
+def main(stdin=None, stdout=None) -> int:
+    stdin = stdin or sys.stdin
+    stdout = stdout or sys.stdout
+    try:
+        event = json.loads(stdin.read() or "{}")
+        d = decide(event if isinstance(event, dict) else {})
+    except Exception as e:  # never let a bug in the hook silently allow a write
+        d = _ask(f"the hook couldn't check this call ({type(e).__name__}: {str(e)[:200]}).")
+    out = d.output()
+    if out:
+        stdout.write(json.dumps(out))
+    return 0

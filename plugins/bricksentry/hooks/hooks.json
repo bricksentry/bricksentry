@@ -1,0 +1,18 @@
+{
+  "description": "bricksentry: before a SQL write to an existing Databricks table runs, require a passing preview of that exact statement (Claude Code).",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^(Bash|Write|Edit|MultiEdit|NotebookEdit)$|^mcp__",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uvx",
+            "args": ["--from", "bricksentry[databricks]==0.1.36", "bricksentry", "hook", "pre-tool-use"],
+            "timeout": 120
+          }
+        ]
+      }
+    ]
+  }
+}

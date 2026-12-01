@@ -223,6 +223,20 @@ An agent loads a skill when your request matches its description, so it isn't a 
 
 The agent also needs a way to run the checks: the MCP server above, or, in a Databricks notebook, the Python functions in `bricksentry.agent_tools` ([setup](skills/bricksentry-safe-write/references/setup.md)).
 
+### Make the check mandatory in Claude Code (hook)
+
+A skill and an instruction are still the agent's choice. The plugin also installs a Claude Code **PreToolUse hook** (`bricksentry hook pre-tool-use`) that runs before every Bash, file-edit and MCP tool call. When the call runs SQL against Databricks and the SQL writes to an existing table, the hook looks for a `preview_write` of that exact statement in the last 30 minutes: `pass` or `warn` on an unchanged table lets it run, `needs_human` makes Claude Code ask you, `block` or no preview denies it, and anything it can't read is sent to you. It never approves anything by itself. Details and settings are in the [plugin README](plugins/bricksentry/README.md#make-the-check-mandatory).
+
+### Agents can't write to production (the recommended setup)
+
+A hook inside the agent covers everyday work, but an agent can always run SQL some way the hook doesn't see (a Python file, a notebook, a tool it doesn't know). The only guarantee is permissions:
+
+1. Give the agent its own Databricks identity (a service principal, or a separate user) with `SELECT` on the production tables it needs and `CREATE TABLE` on `sandbox_schema` only: no `MODIFY` on production. bricksentry's checks need nothing more (see [Permissions](#permissions-needed-on-databricks)).
+2. The agent previews its change with `preview_write` and hands over the statement or a pull request.
+3. The change reaches production through a path you control: a person runs the previewed statement, or a pull request check (`bricksentry assess` in CI) and a job with write access apply it on `pass`.
+
+Then a missed check can't become a production change: the worst an agent can do is write to its sandbox.
+
 ## For data engineers: CLI and CI
 
 ```bash

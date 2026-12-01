@@ -25,6 +25,7 @@ def backend():
 def _isolated_store(tmp_path, monkeypatch):
     """Saved assessments go to a temp folder, never the real home directory."""
     monkeypatch.setenv("BRICKSENTRY_STORE", str(tmp_path / "assessments"))
+    monkeypatch.setenv("BRICKSENTRY_LEDGER", str(tmp_path / "previews.jsonl"))
 
 
 @pytest.fixture

@@ -499,6 +499,22 @@ def cleanup(schema, older_than_hours, yes, config_path):
         sys.exit(2)
 
 
+@main.group()
+def hook():
+    """Agent hooks (Claude Code) that make the bricksentry check mandatory."""
+
+
+@hook.command("pre-tool-use")
+def hook_pre_tool_use():
+    """Claude Code PreToolUse hook: reads the tool call on stdin, prints a decision.
+
+    Denies a SQL write to an existing table unless the exact statement was previewed
+    with preview_write and passed; asks the user on NEEDS_HUMAN. See bricksentry.hook."""
+    from bricksentry.hook import main as run
+
+    sys.exit(run())
+
+
 def entry() -> None:
     """Console entry point: turn unexpected errors into a clean message and exit code 2."""
     _run(main)

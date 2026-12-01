@@ -1,9 +1,10 @@
 # bricksentry plugin for Claude Code, Codex and Cursor
 
-Checks every write to a Databricks table before it runs. The plugin adds two things to your coding agent:
+Checks every write to a Databricks table before it runs. The plugin adds three things to your coding agent:
 
 - **The bricksentry MCP server**: `whats_downstream`, `rollback_plan`, `preview_write`, `assess_change`, `explain_diff` and `safe_to_ship`. `preview_write` runs a write on a disposable shallow clone, diffs it against production, checks Unity Catalog lineage and applies your policy. It never writes to production.
 - **The `bricksentry-safe-write` skill**: teaches the agent to use them for every INSERT, MERGE, UPDATE or DELETE on an existing table, to pick the right key, and to follow the verdict (`pass`, `warn`, `needs_human`, `block`) exactly.
+- **A hook (Claude Code)** that makes the check mandatory: a SQL write to an existing table runs only if that exact statement was previewed and passed. See [Make the check mandatory](#make-the-check-mandatory).
 
 ## Install
 
@@ -51,11 +52,39 @@ Start a new Codex session afterwards. `codex mcp list` should show `bricksentry`
 - **Reads:** `bricksentry.yml` and your policy file from the folder your agent runs in, and your Databricks sign-in (a `~/.databrickscfg` profile or `DATABRICKS_*` environment variables) through the Databricks SDK. The plugin never asks for or stores credentials itself.
 - **Connects to:** only your own Databricks workspace, to run SQL on the warehouse you configure: table metadata, Unity Catalog lineage and tags, Delta history, and the preview clones in your `sandbox_schema`. If you configure Slack or Teams alerts in `bricksentry.yml`, it posts verdicts to those webhooks. Nothing is sent anywhere else, and there is no telemetry.
 - **Writes:** disposable shallow clones in your `sandbox_schema`, dropped after each preview, and saved assessments under `~/.bricksentry/assessments` (unless `assessment_store: false`), plus one audit line per tool call in the server's log (stderr, which your agent app keeps). It never writes to the table being checked.
+- **The hook (Claude Code):** runs `uvx --from "bricksentry[databricks]==<version>" bricksentry hook pre-tool-use` before Bash, file-edit and MCP tool calls. It reads the call, your `bricksentry.yml` and the preview ledger; for a matched write it may read the table's current Delta version on your warehouse. It sends nothing anywhere else.
 - **The skill** only gives your agent instructions. It runs nothing by itself.
 
 ## Make the check mandatory
 
-The skill loads when a request matches its description, which isn't a guarantee. To make the check a rule, add this line to your project's `CLAUDE.md` or `AGENTS.md` (or Cursor rules):
+**In Claude Code, the plugin's hook does this for you.** Before any tool call runs SQL against Databricks (a SQL tool of an MCP server, or the `databricks` / `dbsqlcli` command line), the hook looks for a preview of that exact statement:
+
+| What the hook finds | What happens |
+|---|---|
+| Not a write, a write to `sandbox_schema`, or a write that creates a new table | Nothing |
+| A preview that got `pass` or `warn`, table unchanged since | Nothing; the verdict is added as context |
+| A preview that got `needs_human` | Claude Code asks you to approve or refuse |
+| A preview that got `block` | Denied, with the rules that fired |
+| No preview, a different statement, or a preview over 30 minutes old | Denied: preview this exact statement first |
+| The table changed since the preview | Denied: preview again |
+| DROP, TRUNCATE, ALTER, GRANT, REVOKE, VACUUM, RESTORE | Claude Code asks you |
+| SQL it can't read, several statements, or a write in a shell command it can't take apart | Claude Code asks you |
+
+The hook never approves anything Claude Code would otherwise ask about. Formatting doesn't matter (whitespace, comments, keyword case, backticks); any change to a value does. It does nothing in a folder without a `bricksentry.yml`, and you can tune it there:
+
+```yaml
+hook:
+  enabled: true          # false turns it off for this project
+  max_age_minutes: 30    # how long a preview stays valid
+  check_version: true    # deny when the table changed since the preview
+  sql_tools: []          # extra regexes for MCP tool names that run SQL
+```
+
+Each preview is noted in `~/.bricksentry/previews.jsonl` (table names, versions, verdicts and counts, never values); the hook denies any attempt to edit that file.
+
+**What it can't see:** SQL run from a Python file or notebook (`spark.sql`), or through a tool it doesn't recognise. For a guarantee, also give the agent's Databricks identity no write access to production tables, as the main README describes under "Agents can't write to production".
+
+**Codex and Cursor** don't run this hook. There, and as a second line in Claude Code, add this to your project's `CLAUDE.md` or `AGENTS.md` (or Cursor rules):
 
 > Before any INSERT, MERGE, UPDATE or DELETE on an existing table, use the bricksentry-safe-write skill.
 
