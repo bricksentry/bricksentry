@@ -45,6 +45,14 @@ Start a new Codex session afterwards. `codex mcp list` should show `bricksentry`
 - **Every tool call answers within 10 minutes**, even when the warehouse is busy; a call that runs out of time decides nothing. Change the limit with the `BRICKSENTRY_TOOL_TIMEOUT` environment variable (seconds). For very large tables, set `sample_pct` in `bricksentry.yml`.
 - **Codex:** the plugin gives the server 120 seconds to start and 900 seconds per tool call (Codex's own defaults are 10 and 60).
 
+## What the plugin runs and connects to
+
+- **Runs:** `uvx --from "bricksentry[databricks,mcp]==<version>" bricksentry mcp`, which downloads the pinned [bricksentry](https://pypi.org/project/bricksentry/) release and its dependencies from PyPI the first time, then starts the MCP server locally over stdio. The source is this repository (Apache-2.0).
+- **Reads:** `bricksentry.yml` and your policy file from the folder your agent runs in, and your Databricks sign-in (a `~/.databrickscfg` profile or `DATABRICKS_*` environment variables) through the Databricks SDK. The plugin never asks for or stores credentials itself.
+- **Connects to:** only your own Databricks workspace, to run SQL on the warehouse you configure: table metadata, Unity Catalog lineage and tags, Delta history, and the preview clones in your `sandbox_schema`. If you configure Slack or Teams alerts in `bricksentry.yml`, it posts verdicts to those webhooks. Nothing is sent anywhere else, and there is no telemetry.
+- **Writes:** disposable shallow clones in your `sandbox_schema`, dropped after each preview, and saved assessments under `~/.bricksentry/assessments` (unless `assessment_store: false`), plus one audit line per tool call in the server's log (stderr, which your agent app keeps). It never writes to the table being checked.
+- **The skill** only gives your agent instructions. It runs nothing by itself.
+
 ## Make the check mandatory
 
 The skill loads when a request matches its description, which isn't a guarantee. To make the check a rule, add this line to your project's `CLAUDE.md` or `AGENTS.md` (or Cursor rules):
