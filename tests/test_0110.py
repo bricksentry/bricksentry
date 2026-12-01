@@ -182,7 +182,14 @@ def test_databricks_auth_failure_gives_one_clear_message(monkeypatch):
         def __init__(self, *a, **k):
             raise AttributeError("'NoneType' object has no attribute 'parent_header'\n  long sdk trace")
 
+    import databricks.sdk.core as core
+
+    class LazyConfig:  # the real Config signs in when built; let the client fail instead
+        def __init__(self, **kw):
+            self.__dict__.update(kw)
+
     monkeypatch.setattr(sdk, "WorkspaceClient", Boom)
+    monkeypatch.setattr(core, "Config", LazyConfig)
     with pytest.raises(ValueError) as e:
         DatabricksBackend(warehouse_id="abc123")
     msg = str(e.value)

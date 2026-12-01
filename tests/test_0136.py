@@ -225,3 +225,51 @@ def test_old_preview_clones_are_swept_once(sentry):
     finally:
         sentry.backend = real
     assert fake.dropped == ["ws.sandbox.orders__preview_0123abcd"]
+
+
+def test_client_limits_go_through_config_for_old_sdks(monkeypatch):
+    # Databricks Runtime ships databricks-sdk 0.122, whose WorkspaceClient takes no retry
+    # arguments (found by the pre-release test in a notebook). They go through Config.
+    import databricks.sdk.core as core
+
+    from bricksentry.backends.databricks_backend import _workspace_client
+
+    class FakeConfig:  # the real one signs in when built
+        def __init__(self, **kw):
+            self.__dict__.update(kw)
+
+    monkeypatch.setattr(core, "Config", FakeConfig)
+
+    class OldClient:
+        def __init__(self, profile=None, config=None):
+            self.profile, self.config = profile, config
+
+    c = _workspace_client(OldClient, "p1")
+    assert c.config.retry_timeout_seconds == 90 and c.config.http_timeout_seconds == 60
+    assert c.config.profile == "p1"
+
+    class NoConfigClient:  # an SDK that refuses config=: fall back to its defaults
+        def __init__(self, profile=None):
+            self.profile = profile
+
+    assert _workspace_client(NoConfigClient, "p1").profile == "p1"
+
+
+def test_type_error_is_not_called_a_sign_in_problem():
+    from bricksentry.backends.databricks_backend import _auth_help
+
+    msg = _auth_help(TypeError("unexpected keyword argument 'x'"), None)
+    assert "Could not set up the Databricks client" in msg and "credentials" not in msg
+
+
+def test_engine_error_reaches_the_first_line(clock):
+    class Failing(StuckStatements):
+        def execute_statement(self, statement, warehouse_id, **kw):
+            err = NS(message="\n[COLUMN_ALIASES_NOT_ALLOWED] Column aliases are not allowed in MERGE.\n== SQL ==")
+            return NS(statement_id="s1", status=NS(state=NS(value="FAILED"), error=err), manifest=None, result=None)
+
+    b = DatabricksBackend(warehouse_id="wh", client=NS(statement_execution=Failing()))
+    with pytest.raises(BricksentryQueryError) as e:
+        b.query("MERGE INTO t USING (SELECT 1 AS a) s ON TRUE WHEN MATCHED THEN DELETE")
+    first = str(e.value).splitlines()[0]
+    assert "COLUMN_ALIASES_NOT_ALLOWED" in first and first.startswith("Databricks query FAILED: [")

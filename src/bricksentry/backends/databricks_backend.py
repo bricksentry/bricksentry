@@ -46,13 +46,8 @@ class DatabricksBackend(Backend):
                 from databricks.sdk import WorkspaceClient
             except ImportError as e:  # pragma: no cover
                 raise ImportError("Databricks backend needs `pip install bricksentry[databricks]`") from e
-            # The SDK retries failed HTTP calls for up to 5 minutes by default; keep each
-            # call's retries short so the time limits below stay meaningful.
-            kw: dict[str, Any] = {"retry_timeout_seconds": 90, "http_timeout_seconds": 60}
-            if profile:
-                kw["profile"] = profile
             try:
-                client = WorkspaceClient(**kw)
+                client = _workspace_client(WorkspaceClient, profile)
             except Exception as e:
                 raise ValueError(_auth_help(e, profile)) from None
         self.client = client
@@ -150,7 +145,10 @@ class DatabricksBackend(Backend):
         state = _state(resp)
         if state != "SUCCEEDED":
             err = getattr(getattr(resp, "status", None), "error", None)
-            msg = getattr(err, "message", None) or str(err) or state
+            msg = getattr(err, "message", None) or (str(err) if err is not None else "") or state
+            # Engine messages often start with a newline ("\n[PARSE_SYNTAX_ERROR] ..."); keep the
+            # whole message on the first line, where callers look for it.
+            msg = " ".join(str(msg).split())[:1000] or state
             raise BricksentryQueryError(f"Databricks query {state}: {msg}\nSQL: {sql[:500]}")
 
         manifest = resp.manifest
@@ -390,12 +388,35 @@ class DatabricksBackend(Backend):
         return [r["column_name"] for r in rows]
 
 
+# The SDK retries failed HTTP calls for up to 5 minutes by default; keep each call's
+# retries short so bricksentry's own time limits stay meaningful.
+_SDK_LIMITS = {"retry_timeout_seconds": 90, "http_timeout_seconds": 60}
+
+
+def _workspace_client(workspace_client: Any, profile: str | None) -> Any:
+    """A WorkspaceClient with short SDK retries where the installed SDK allows it.
+
+    Newer SDKs take the limits as WorkspaceClient arguments, older ones (such as 0.122 on
+    Databricks Runtime) only through a Config object, so the limits go through Config.
+    If the SDK refuses them anyway, fall back to its defaults rather than fail."""
+    base: dict[str, Any] = {"profile": profile} if profile else {}
+    try:
+        from databricks.sdk.core import Config as SdkConfig
+
+        return workspace_client(config=SdkConfig(**base, **_SDK_LIMITS))
+    except (TypeError, ImportError):
+        return workspace_client(**base)
+
+
 def _auth_help(e: Exception, profile: str | None) -> str:
     """One clear message when the Databricks SDK can't find credentials.
 
     The SDK's own errors can be long or cryptic: for example a CLI started as a subprocess
     of a notebook fails inside the notebook-auth code with a `parent_header` error."""
     detail = (str(e).strip().splitlines() or [type(e).__name__])[0][:200]
+    if isinstance(e, TypeError):  # a programming or version mismatch, not missing credentials
+        return (f"Could not set up the Databricks client ({detail}). This is a bricksentry bug or a "
+                "databricks-sdk version it doesn't support; please report it with `pip show databricks-sdk`.")
     what = f"credentials for profile {profile!r} in ~/.databrickscfg" if profile else "Databricks credentials"
     return (
         f"Could not sign in to Databricks: no usable {what} were found ({detail}). "
