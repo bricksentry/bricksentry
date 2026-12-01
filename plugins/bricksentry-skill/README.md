@@ -6,7 +6,7 @@ This plugin adds one Agent Skill, `bricksentry-safe-write`. It teaches your codi
 
 The skill gives your agent instructions only. bricksentry itself has to be reachable in one of these ways:
 
-- **The bricksentry MCP server.** For a one-step install of the server together with this skill in Claude Code, add bricksentry's own marketplace instead: `/plugin marketplace add bricksentry/bricksentry`, then `/plugin install bricksentry@bricksentry`.
+- **The bricksentry plugin**, from the bricksentry repository, which bundles bricksentry's MCP server with this same skill. Its setup is in the [bricksentry docs](https://bricksentry.org/docs/agents).
 - **The bricksentry CLI.** Your agent can run it with [uv](https://docs.astral.sh/uv/): `uvx --from "bricksentry[databricks]" bricksentry preview ...`.
 - **Python in a Databricks notebook**, for Genie Code: `%pip install "bricksentry[databricks]"`.
 
@@ -14,7 +14,7 @@ You also need a Databricks sign-in (a `~/.databrickscfg` profile or `DATABRICKS_
 
 ## What it runs and connects to
 
-The plugin itself runs nothing: it contains a skill and its reference page, with no hooks, commands, scripts or MCP servers. When your agent follows the skill, it calls bricksentry through whichever way you set up above. bricksentry connects only to your own Databricks workspace (and to Slack or Teams webhooks if you configure alerts). It creates disposable clones in your scratch schema and never writes to the table being checked. The CLI and MCP server are downloaded from PyPI by `uvx` or `pip` when you install or first run them, not by this plugin.
+The plugin itself runs nothing: it contains a skill and its reference page, with no hooks, commands, scripts or MCP servers. When your agent follows the skill, it calls bricksentry through whichever way you set up above. bricksentry connects only to your own Databricks workspace (and to Slack or Teams webhooks if you configure alerts). It creates disposable clones in your scratch schema and never writes to the table being checked. bricksentry itself is downloaded from PyPI by `uvx` or `pip` when you install or first run it, not by this plugin.
 
 ## Make the check mandatory
 

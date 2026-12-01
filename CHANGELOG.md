@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **A skill-only plugin for Anthropic's plugin directory** (`plugins/bricksentry-skill`, name `bricksentry-safe-write`). The directory takes MCP servers that run on the user's computer only from Verified organizations, so this listing carries the Agent Skill alone; its README points to bricksentry's own marketplace for the full plugin with the MCP server.
+- **A skill-only plugin for Anthropic's plugin directory** (`plugins/bricksentry-skill`, name `bricksentry-safe-write`). The directory takes MCP servers that run on the user's computer only from Verified organizations, so this listing carries the Agent Skill alone; Its text names the full bricksentry plugin for the MCP server but gives no server set-up commands, because the directory refuses a plugin that tells Claude or the user to add a server it doesn't declare. The skill's setup page now points to the plugin and the docs instead of `bricksentry mcp`.
 
 ## 0.1.36 (2026-12-01)
 

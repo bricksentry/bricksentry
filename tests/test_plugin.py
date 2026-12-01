@@ -100,6 +100,11 @@ def test_skill_only_plugin_for_the_claude_directory():
     d = _json(SKILL_PLUGIN / ".claude-plugin" / "plugin.json")
     assert d["version"] == __version__ and d["license"] == "Apache-2.0"
     assert (SKILL_PLUGIN / d["icon"]).read_bytes()[:4] == b"\x89PNG"
+    # The directory refuses text that tells Claude or the user to add a server the plugin
+    # doesn't declare: name the full plugin, never its install commands.
+    readme = (SKILL_PLUGIN / "README.md").read_text()
+    for bad in ("/plugin install", "marketplace add", "bricksentry mcp", "claude mcp add"):
+        assert bad not in readme, bad
     # skill only: nothing that runs
     for name in (".mcp.json", "mcp.json", "hooks", "commands", "agents", "bin", "scripts"):
         assert not (SKILL_PLUGIN / name).exists(), name

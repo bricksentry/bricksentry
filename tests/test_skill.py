@@ -39,7 +39,10 @@ def test_cli_commands_in_the_skill_exist():
     text = (SKILL / "SKILL.md").read_text() + (SKILL / "references" / "setup.md").read_text()
     cmds = set(re.findall(r"`bricksentry ([a-z][a-z-]+)", text)) | {c for block in re.findall(r"```[a-z]*\n(.*?)```", text, re.S)
                                                           for c in re.findall(r"(?m)^bricksentry ([a-z][a-z-]+)", block)}
-    assert {"preview", "rollback", "impact", "check-last-change", "mcp"} <= cmds
+    assert {"preview", "rollback", "impact", "check-last-change"} <= cmds
+    # Anthropic's directory refuses a plugin whose text tells Claude or the user to start
+    # an MCP server the plugin doesn't declare, so the skill never gives the server command.
+    assert "mcp" not in cmds and "pip install \"bricksentry[databricks,mcp]\"" not in text
     for cmd in cmds:
         assert CliRunner().invoke(main, [cmd, "--help"]).exit_code == 0, cmd
 

@@ -11,12 +11,9 @@ A server started with `--read-only` (the default in the Databricks App template)
 `preview_write`. Then you can plan and assess, but you can't preview a write: ask the user to
 preview it, or to connect a server that allows previews.
 
-Not connected yet? The user starts one with:
-
-```bash
-pip install "bricksentry[databricks,mcp]"
-bricksentry mcp            # stdio, reads ./bricksentry.yml
-```
+Not connected? Don't set up a server yourself. Use the Python API or the command line below,
+or tell the user that the bricksentry plugin (from the bricksentry repository) bundles the MCP
+server with this skill; its setup is in the bricksentry docs.
 
 ## 2. Python in a Databricks notebook (Genie Code)
 
