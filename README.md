@@ -503,7 +503,7 @@ Every assessment records when it ran (UTC), the bricksentry version, a SHA-256 f
 
 ## Project status: public beta
 
-bricksentry is in **public beta** (0.1.x). It has been tested hard but only by its author, on Databricks Free Edition: ten adversarial rounds, then edge-case, scale (up to a billion rows) and platform rounds, and end-to-end runs with AI agents in Genie Code, Claude Code and Codex, with every serious finding fixed and re-verified ([VALIDATION.md](VALIDATION.md)). It has not yet run on other teams' production pipelines, other clouds or classic compute, which is what the beta is for.
+bricksentry is in **public beta** (0.1.x). The author tested it hard on Databricks Free Edition: ten adversarial rounds, then edge-case, scale (up to a billion rows) and platform rounds, and end-to-end runs with AI agents in Genie Code, Claude Code and Codex, with every serious finding fixed and re-verified ([VALIDATION.md](VALIDATION.md)). Data engineers outside the project are now trying it on their own workspaces, including a PySpark notebook pipeline on classic compute on AWS, and sending tests and feedback that shape each release. It has not yet run for weeks on another team's production pipelines, and there is no full validation report yet from classic compute or another cloud. That's what the beta is for.
 
 **What you can rely on in the beta:**
 
