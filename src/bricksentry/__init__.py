@@ -10,11 +10,12 @@ Every face answers the same question: *is this change safe, what will it break,
 and how do I undo it?*
 """
 
-from bricksentry.assess import Sentry
+from bricksentry.assess import Bricksentry, Sentry
 from bricksentry.config import Config, TableSpec
 from bricksentry.models import Assessment, ImpactNode, TableDiff, Verdict
 
 __all__ = [
+    "Bricksentry",
     "Sentry",
     "Config",
     "TableSpec",

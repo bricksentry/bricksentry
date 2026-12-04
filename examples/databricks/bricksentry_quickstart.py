@@ -57,9 +57,9 @@ REVENUE = f"{NS}.bs_demo_daily_revenue"        # a downstream table, tagged cert
 CANDIDATE = f"{NS}.bs_demo_orders_pr_42"       # what a pull request would build
 
 import bricksentry
-from bricksentry import Config, Sentry, agent_tools
+from bricksentry import Bricksentry, Config, agent_tools
 
-sentry = Sentry(Config.from_dict({
+sentry = Bricksentry(Config.from_dict({
     "backend": {"type": "databricks", "warehouse_id": WAREHOUSE_ID},
     "sandbox_schema": NS,                      # disposable preview clones go here
     "tables": {ORDERS: {"keys": ["order_id"], "segment_by": ["region"]}},

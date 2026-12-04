@@ -132,7 +132,7 @@ def _secret_or_problem(ref: str | None, flag: str, problems: list[str] | None):
 
 
 def make_sentry(args: argparse.Namespace, backend: Any = None, problems: list[str] | None = None):
-    from bricksentry.assess import Sentry
+    from bricksentry.assess import Bricksentry
     from bricksentry.config import Config
 
     if args.config:
@@ -160,7 +160,7 @@ def make_sentry(args: argparse.Namespace, backend: Any = None, problems: list[st
     if args.run_url and str(args.run_url).startswith(("https://", "http://")):
         notify["run_url"] = args.run_url
     cfg.notify = notify
-    return Sentry(cfg, backend=backend)
+    return Bricksentry(cfg, backend=backend)
 
 
 def run(argv: list[str] | None = None, backend: Any = None, out=print) -> int:

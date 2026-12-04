@@ -421,7 +421,7 @@ def _auth_help(e: Exception, profile: str | None) -> str:
     return (
         f"Could not sign in to Databricks: no usable {what} were found ({detail}). "
         "Set DATABRICKS_HOST plus DATABRICKS_TOKEN (or DATABRICKS_CLIENT_ID and DATABRICKS_CLIENT_SECRET), "
-        "or run `databricks auth login`. In a notebook, use the Python API (from bricksentry import Sentry) "
+        "or run `databricks auth login`. In a notebook, use the Python API (from bricksentry import Bricksentry) "
         "instead of calling the CLI in a subprocess, which can't use the notebook's credentials."
     )
 

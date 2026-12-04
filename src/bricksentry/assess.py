@@ -1,4 +1,7 @@
-"""The ``Sentry``: one object that the CLI, the MCP server and Python users all share."""
+"""The ``Bricksentry`` object: one object that the CLI, the MCP server and Python users all share.
+
+``Sentry`` is the same class under its earlier name, kept so existing code keeps working.
+"""
 
 from __future__ import annotations
 
@@ -20,7 +23,7 @@ from bricksentry.policy import ColumnContext, Policy
 from bricksentry.preview import rewrite_for_preview, sandbox_name, statement_head
 
 
-class Sentry:
+class Bricksentry:
     def __init__(
         self,
         config: Config | None = None,
@@ -184,7 +187,7 @@ class Sentry:
 
     # --- saved assessments -------------------------------------------------
     def _save(self, a: Assessment) -> None:
-        """Save an assessment as JSON so another Sentry (another process, the MCP
+        """Save an assessment as JSON so another Bricksentry (another process, the MCP
         server, a later notebook cell) can look it up by id. Best effort."""
         folder = self.config.store_dir()
         if folder is None:
@@ -415,3 +418,7 @@ def _first_line(e: BaseException) -> str:
     text = str(e).strip()
     line = text.splitlines()[0] if text else type(e).__name__
     return line if len(line) <= 300 else line[:297] + "..."
+
+
+# The class's earlier name. Kept as an alias so code written for 0.1.37 and earlier keeps working.
+Sentry = Bricksentry

@@ -14,7 +14,7 @@ import os
 from typing import Annotated, Any
 
 from bricksentry import agent_view
-from bricksentry.assess import Sentry
+from bricksentry.assess import Bricksentry
 from bricksentry.backends.base import time_limit
 from bricksentry.config import Config
 from bricksentry.explain import explain_diff as _explain_diff
@@ -30,7 +30,7 @@ def _desc(text: str):
     return _Field(description=text) if _Field is not None else text
 
 
-_SENTRY: Sentry | None = None
+_SENTRY: Bricksentry | None = None
 
 
 NO_CONFIG = (
@@ -41,16 +41,16 @@ NO_CONFIG = (
 )
 
 
-def get_sentry() -> Sentry:
+def get_sentry() -> Bricksentry:
     global _SENTRY
     if _SENTRY is None:
         if os.environ.get("BRICKSENTRY_REQUIRE_CONFIG") == "1" and Config.find_path() is None:
             raise FileNotFoundError(NO_CONFIG.format(cwd=os.getcwd()))
-        _SENTRY = Sentry()
+        _SENTRY = Bricksentry()
     return _SENTRY
 
 
-def set_sentry(sentry: Sentry | None) -> None:
+def set_sentry(sentry: Bricksentry | None) -> None:
     global _SENTRY
     _SENTRY = sentry
 
@@ -317,7 +317,7 @@ def rollback_plan(
     }
 
 
-def _gate_sql(s: Sentry, tool: str, tables: list[str], sql: str) -> None:
+def _gate_sql(s: Bricksentry, tool: str, tables: list[str], sql: str) -> None:
     try:
         agent_view.check_statement(s, sql)
     except PermissionError as e:
@@ -325,7 +325,7 @@ def _gate_sql(s: Sentry, tool: str, tables: list[str], sql: str) -> None:
         raise
 
 
-def _gate_views(s: Sentry, tool: str, tables: list[str]) -> None:
+def _gate_views(s: Bricksentry, tool: str, tables: list[str]) -> None:
     try:
         agent_view.check_definitions(s, tables, [])
     except PermissionError as e:
@@ -333,7 +333,7 @@ def _gate_views(s: Sentry, tool: str, tables: list[str]) -> None:
         raise
 
 
-def _gate_plan(s: Sentry, tool: str, target: str, sql: str) -> None:
+def _gate_plan(s: Bricksentry, tool: str, target: str, sql: str) -> None:
     try:
         agent_view.check_plan(s, sql, target)
     except PermissionError as e:
@@ -341,7 +341,7 @@ def _gate_plan(s: Sentry, tool: str, target: str, sql: str) -> None:
         raise
 
 
-def _gate(s: Sentry, tool: str, tables: list[str]) -> None:
+def _gate(s: Bricksentry, tool: str, tables: list[str]) -> None:
     try:
         agent_view.check_allowed(s, tables)
     except PermissionError as e:

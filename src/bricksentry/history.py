@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 from bricksentry import governed
 
 if TYPE_CHECKING:  # pragma: no cover
-    from bricksentry.assess import Sentry
+    from bricksentry.assess import Bricksentry
     from bricksentry.models import Assessment
 
 # Operations that change rows. OPTIMIZE, VACUUM, ZORDER, SET TBLPROPERTIES ... do not.
@@ -238,7 +238,7 @@ def _read_history(db: Any, table: str, limit: int) -> list[dict[str, Any]]:
 
 
 def check_change(
-    sentry: Sentry,
+    sentry: Bricksentry,
     table: str,
     keys: list[str] | None = None,
     version: int | None = None,

@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **The main class is now `Bricksentry`, matching the product name.** `from bricksentry import Bricksentry`, then `Bricksentry()` works exactly as before. `Sentry` stays as an alias of the same class, so existing notebooks, jobs and tests keep working unchanged; nothing is deprecated. The README, docs, examples and the Agent Skill now use `Bricksentry`.
+
 ## 0.1.37 (2026-12-01)
 
 Tested end to end in Claude Code against Databricks Free Edition before release (see VALIDATION.md).

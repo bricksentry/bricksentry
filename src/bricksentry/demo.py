@@ -17,7 +17,7 @@ from typing import Any
 import click
 
 from bricksentry import agent_tools
-from bricksentry.assess import Sentry
+from bricksentry.assess import Bricksentry
 from bricksentry.config import Config
 
 DOCS_URL = "https://bricksentry.org/docs"
@@ -169,7 +169,7 @@ def run_demo(report_path: str | None = None) -> dict[str, Any]:
     backend.execute("CREATE SCHEMA sales; CREATE SCHEMA sales_pr_42")
     backend.execute(SEED_SQL)
     backend.commit("sales.orders", "CREATE TABLE AS SELECT")
-    sentry = Sentry(Config.from_dict({**CONFIG, "assessment_store": False}), backend=backend)
+    sentry = Bricksentry(Config.from_dict({**CONFIG, "assessment_store": False}), backend=backend)
     previous = agent_tools._SENTRY
     agent_tools.set_sentry(sentry)
     results: dict[str, Any] = {}

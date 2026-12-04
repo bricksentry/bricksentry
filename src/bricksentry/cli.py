@@ -27,9 +27,9 @@ def _config(config_path) -> Config:
 
 
 def _sentry(config_path):
-    from bricksentry.assess import Sentry
+    from bricksentry.assess import Bricksentry
 
-    return Sentry(_config(config_path))
+    return Bricksentry(_config(config_path))
 
 
 def _emit(obj, fmt: str, markdown_fn=None):

@@ -22,7 +22,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
-from bricksentry.assess import Sentry
+from bricksentry.assess import Bricksentry
 from bricksentry.backends.base import Backend
 from bricksentry.config import Config
 from bricksentry.lineage import StaticLineage
@@ -106,8 +106,8 @@ class _Validation:
             "sandbox_schema": scratch,
             "tables": {self.emp: {"keys": ["emp_id"]}, self.mart: {"keys": ["department"]}},
         })
-        self.sentry = Sentry(cfg, backend=backend, lineage=lineage)
-        self.certified = Sentry(cfg, backend=backend, lineage=lineage, policy=Policy(get_template("certified")))
+        self.sentry = Bricksentry(cfg, backend=backend, lineage=lineage)
+        self.certified = Bricksentry(cfg, backend=backend, lineage=lineage, policy=Policy(get_template("certified")))
 
     # --- helpers --------------------------------------------------------------
     def t(self, name: str) -> str:
@@ -147,7 +147,7 @@ class _Validation:
             except Exception:  # pragma: no cover - best effort
                 pass
 
-    def assess(self, table: str, candidate: str, sentry: Sentry | None = None, sample_pct: float | None = None):
+    def assess(self, table: str, candidate: str, sentry: Bricksentry | None = None, sample_pct: float | None = None):
         s = sentry or self.sentry
         if sample_pct:
             d = s.diff(table, candidate, table=table, sample_pct=sample_pct)

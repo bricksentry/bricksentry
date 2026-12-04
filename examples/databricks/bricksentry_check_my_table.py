@@ -72,9 +72,9 @@ if VERSION and not VERSION.isdigit():
 SAMPLE_PCT = float(SAMPLE) if SAMPLE else None
 
 import bricksentry
-from bricksentry import Config, Sentry
+from bricksentry import Bricksentry, Config
 
-sentry = Sentry(Config.from_dict({
+sentry = Bricksentry(Config.from_dict({
     "backend": {"type": "databricks", "warehouse_id": WAREHOUSE_ID},
     "sandbox_schema": SCRATCH,
     "assessment_store": False,

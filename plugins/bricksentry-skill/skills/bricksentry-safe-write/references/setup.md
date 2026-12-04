@@ -27,9 +27,9 @@ dbutils.library.restartPython()
 Then:
 
 ```python
-from bricksentry import Config, Sentry, agent_tools
+from bricksentry import Config, Bricksentry, agent_tools
 
-sentry = Sentry(Config.from_dict({
+sentry = Bricksentry(Config.from_dict({
     "backend": {"type": "databricks", "warehouse_id": "<sql-warehouse-id>"},
     "sandbox_schema": "<catalog>.bricksentry_sandbox",    # clones go here, then are dropped
     "tables": {"<catalog>.<schema>.<table>": {"keys": ["<key column>"]}},

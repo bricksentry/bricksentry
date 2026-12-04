@@ -158,7 +158,7 @@ Designed for agents:
 - **Read-only by default.** Only `preview_write` writes, and only to a sandbox clone. It accepts a single INSERT / MERGE / UPDATE / DELETE / CREATE OR REPLACE whose target must be the clone, and it refuses DROP, TRUNCATE, ALTER, GRANT and multiple statements. Comments before the statement are fine, and so are columns named like keywords when quoted (`` `drop` ``). Write the target as its full name (`main.sales.orders`) or `{{target}}`; a table name or `{{target}}` inside a quoted value is left as data. A write wrapped in a CTE (`WITH ... INSERT`) is refused: put the CTE in the statement's `SELECT` instead.
 - **Errors come back as `{"error": ...}`**, so agents can recover instead of crashing.
 - **Bounded cost:** deterministic hash sampling (`sample_pct`), capped samples, and lineage limited by depth and lookback window. A full-table checksum guards the sample: if the sample shows no change but the tables differ, the diff re-runs on every row, so a one-row change can't slip through.
-- **Assessments are saved** as JSON (default `~/.bricksentry/assessments`), so `explain_diff` and `safe_to_ship` work from another process or a fresh `Sentry`.
+- **Assessments are saved** as JSON (default `~/.bricksentry/assessments`), so `explain_diff` and `safe_to_ship` work from another process or a fresh `Bricksentry`.
 
 ### What an agent can learn about your data
 
@@ -352,9 +352,9 @@ bricksentry test-alert
 ## Python API
 
 ```python
-from bricksentry import Sentry
+from bricksentry import Bricksentry
 
-s = Sentry()                                   # reads ./bricksentry.yml
+s = Bricksentry()                                   # reads ./bricksentry.yml
 a = s.assess(["main.sales.orders"], pr="42")
 print(a.verdict, a.notify)
 print(a.tables[0].summary)
@@ -554,4 +554,4 @@ Apache-2.0. Created and maintained by Brahma - Databricks Champion.
 
 ## Trademarks
 
-bricksentry is an independent open-source project. It is not affiliated with, endorsed by, or sponsored by Databricks, Inc. or Functional Software, Inc. (Sentry). Databricks, Unity Catalog and Lakeflow are trademarks of Databricks, Inc. Delta Lake is a trademark of the Linux Foundation, and Apache Spark and PySpark are trademarks of the Apache Software Foundation. All other names are the trademarks of their respective owners and are used here only to describe compatibility. Thank you.
+bricksentry is an independent open-source project. It is not affiliated with, endorsed by, or sponsored by Databricks, Inc. or Functional Software, Inc. (Bricksentry). Databricks, Unity Catalog and Lakeflow are trademarks of Databricks, Inc. Delta Lake is a trademark of the Linux Foundation, and Apache Spark and PySpark are trademarks of the Apache Software Foundation. All other names are the trademarks of their respective owners and are used here only to describe compatibility. Thank you.

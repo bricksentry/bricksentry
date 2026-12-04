@@ -121,7 +121,7 @@ display(sql(f"SELECT * FROM {COMP} ORDER BY department NULLS LAST"))
 
 # COMMAND ----------
 
-from bricksentry import Config, Sentry, __version__, agent_tools
+from bricksentry import Bricksentry, Config, __version__, agent_tools
 
 CONFIG = {
     "backend": {"type": "databricks", "warehouse_id": WAREHOUSE_ID},
@@ -136,7 +136,7 @@ CONFIG = {
     },
     "policy": "builtin:default",
 }
-sentry = Sentry(Config.from_dict(CONFIG))
+sentry = Bricksentry(Config.from_dict(CONFIG))
 agent_tools.set_sentry(sentry)
 print(f"bricksentry {__version__} · warehouse {WAREHOUSE_ID} · tables {EMPLOYEES}, {COMP}")
 
@@ -291,7 +291,7 @@ column_policy = {
         {"name": "salary-freeze", "when": {"changed_column": "salary"}, "then": "block"},
     ],
 }
-agent_tools.set_sentry(Sentry(Config.from_dict({**CONFIG, "policy": column_policy})))
+agent_tools.set_sentry(Bricksentry(Config.from_dict({**CONFIG, "policy": column_policy})))
 sql(f"CREATE OR REPLACE TABLE {CI}.bricksentry_hr_employees AS SELECT * FROM {EMPLOYEES}")
 sql(f"UPDATE {CI}.bricksentry_hr_employees SET salary = salary * 1.03 WHERE department = 'Finance'")
 res = agent_tools.assess_change(tables=[EMPLOYEES])
@@ -316,7 +316,7 @@ print("\n" + policy_templates.to_yaml("agent-safe")[:600])
 
 sql(f"CREATE OR REPLACE TABLE {CI}.bricksentry_hr_compensation AS SELECT * FROM {COMP}")
 sql(f"INSERT INTO {CI}.bricksentry_hr_compensation SELECT * FROM {COMP} WHERE department = 'Sales'")
-sampled = Sentry(Config.from_dict({**CONFIG, "sample_pct": 5}))
+sampled = Bricksentry(Config.from_dict({**CONFIG, "sample_pct": 5}))
 t = sampled.assess([COMP]).tables[0]
 print("sample_pct=5 →", t.verdict.value, [h.rule for h in t.hits])
 print("note:", t.diff.sample_note if t.diff else None)
@@ -330,7 +330,7 @@ print("note:", t.diff.sample_note if t.diff else None)
 
 # COMMAND ----------
 
-static = Sentry(Config.from_dict({**CONFIG, "lineage": {
+static = Bricksentry(Config.from_dict({**CONFIG, "lineage": {
     "type": "static",
     "edges": {
         EMPLOYEES: [COMP, "job:hr_compensation_refresh", "dashboard:HR Compensation Overview", "genie_space:HR Q&A"],

@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Any
 from bricksentry.explain import explain_diff, redact_values
 
 if TYPE_CHECKING:
-    from bricksentry.assess import Sentry
+    from bricksentry.assess import Bricksentry
     from bricksentry.models import Assessment
 
 log = logging.getLogger("bricksentry.audit")
@@ -39,7 +39,7 @@ log = logging.getLogger("bricksentry.audit")
 _DROP = {"samples", "base_sum", "candidate_sum"}
 
 
-def for_agent(a: Assessment, sentry: Sentry, extra: dict[str, Any] | None = None) -> dict[str, Any]:
+def for_agent(a: Assessment, sentry: Bricksentry, extra: dict[str, Any] | None = None) -> dict[str, Any]:
     """The agent-safe dict of an assessment."""
     out = a.to_dict()
     for t_obj, t in zip(a.tables, out.get("tables") or [], strict=False):
@@ -168,7 +168,7 @@ def _scrub_values(x: Any, key: str | None = None) -> Any:
     return x
 
 
-def allowed(sentry: Sentry, table: str) -> bool:
+def allowed(sentry: Bricksentry, table: str) -> bool:
     """Whether ``agent_tables`` (glob patterns, any case) lets an agent assess or preview ``table``.
     Unset means every table, as before 0.1.27."""
     patterns = sentry.config.agent_tables
@@ -229,7 +229,7 @@ def statement_refs(sql: str, dialect: str) -> tuple[list[str], list[str]]:
     return out, funcs
 
 
-def check_statement(sentry: Sentry, sql: str) -> None:
+def check_statement(sentry: Bricksentry, sql: str) -> None:
     """With ``agent_tables`` set, every table the statement reads or writes must be listed.
     A table named with fewer parts than the pattern (``sales.orders`` for ``main.sales.*``)
     doesn't match: write the full name."""
@@ -240,14 +240,14 @@ def check_statement(sentry: Sentry, sql: str) -> None:
     check_definitions(sentry, tables, funcs)
 
 
-def _dialect(sentry: Sentry) -> str:
+def _dialect(sentry: Bricksentry) -> str:
     return "duckdb" if getattr(sentry.backend, "name", "") == "duckdb" else "databricks"
 
 
 _MAX_DEPTH = 5
 
 
-def check_definitions(sentry: Sentry, tables: list[str], funcs: list[str], depth: int = 0) -> None:
+def check_definitions(sentry: Bricksentry, tables: list[str], funcs: list[str], depth: int = 0) -> None:
     """Views and SQL functions read tables the statement doesn't name. Read their
     definitions from the catalog and hold every table inside to ``agent_tables`` too,
     recursively (a view over a view, a function calling a function). A definition that
@@ -285,7 +285,7 @@ def check_definitions(sentry: Sentry, tables: list[str], funcs: list[str], depth
         check_definitions(sentry, inner, inner_funcs, depth + 1)
 
 
-def _refs_of_body(sentry: Sentry, text: str, what: str) -> tuple[list[str], list[str]]:
+def _refs_of_body(sentry: Bricksentry, text: str, what: str) -> tuple[list[str], list[str]]:
     d = _dialect(sentry)
     for candidate in (text, f"SELECT {text}"):  # a view is a query; a function body may be an expression
         try:
@@ -311,7 +311,7 @@ def _first(e: BaseException) -> str:
     return redact_values(t.splitlines()[0][:200]) if t else type(e).__name__
 
 
-def check_plan(sentry: Sentry, sql: str, target: str) -> None:
+def check_plan(sentry: Bricksentry, sql: str, target: str) -> None:
     """A second opinion from the engine's own query plan (``EXPLAIN``, which runs
     nothing): if the plan names a table that isn't in ``agent_tables``, refuse. The
     boundary itself is the parser and the view and function definitions; plan formats
@@ -334,7 +334,7 @@ def _same(a: str, b: str) -> bool:
     return a == b or a.endswith("." + b) or b.endswith("." + a)
 
 
-def check_allowed(sentry: Sentry, tables: list[str]) -> None:
+def check_allowed(sentry: Bricksentry, tables: list[str]) -> None:
     refused = [t for t in tables if not allowed(sentry, t)]
     if refused:
         raise PermissionError(
@@ -343,7 +343,7 @@ def check_allowed(sentry: Sentry, tables: list[str]) -> None:
         )
 
 
-def audit(sentry: Sentry, tool: str, tables: list[str], result: dict[str, Any] | None = None,
+def audit(sentry: Bricksentry, tool: str, tables: list[str], result: dict[str, Any] | None = None,
           refused: str | None = None) -> None:
     """One line per agent assess or preview: who, which tables, what came back.
     Logged to ``bricksentry.audit`` and appended to ``audit.jsonl`` in the assessment store."""
