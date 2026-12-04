@@ -510,6 +510,19 @@ The work runs on your SQL warehouse as plain SQL; nothing large is copied out. O
 
 Every assessment records when it ran (UTC), the bricksentry version, a SHA-256 fingerprint of the policy rules that produced the verdict, and who triggered it (`BRICKSENTRY_ACTOR`, or the GitHub actor in GitHub Actions). They're in the JSON and in the footer of the pull-request report, so a verdict can be traced to the exact rules behind it. Assessments are saved as JSON under `assessment_store`; point it at a shared, access-controlled folder to keep a history.
 
+**In a Databricks notebook,** saved assessments and the preview ledger (`~/.bricksentry/previews.jsonl`, which the Claude Code hook reads) live in the notebook's home folder, and serverless compute can reset that folder during a session. The hook runs on your own computer, so it isn't affected. To keep a lasting record from a notebook, save the results you need yourself, for example one JSON row per check in a Delta table:
+
+```python
+import json
+from bricksentry import agent_tools
+
+result = agent_tools.preview_write(sql, "main.sales.orders")   # or any assessment's to_dict()
+spark.createDataFrame([(json.dumps(result),)], "assessment string") \
+    .write.mode("append").saveAsTable("main.ops.bricksentry_checks")
+```
+
+Don't point `BRICKSENTRY_LEDGER` or `assessment_store` at a Unity Catalog volume: volumes don't support appending to a file.
+
 ## Project status: public beta
 
 bricksentry is in **public beta** (0.1.x). The author tested it hard on Databricks Free Edition: ten adversarial rounds, then edge-case, scale (up to a billion rows) and platform rounds, and end-to-end runs with AI agents in Genie Code, Claude Code and Codex, with every serious finding fixed and re-verified ([VALIDATION.md](VALIDATION.md)). Data engineers outside the project are now trying it on their own workspaces, including a PySpark notebook pipeline on classic compute on AWS, and sending tests and feedback that shape each release. It has not yet run for weeks on another team's production pipelines, and there is no full validation report yet from classic compute or another cloud. That's what the beta is for.

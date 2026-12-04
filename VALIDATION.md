@@ -33,6 +33,19 @@ Please share what you see, especially from other clouds, classic compute and big
   row counts and Delta versions and that the pipeline's scheduled guard jobs didn't fire.
 - Workspace specifics (warehouse IDs, job IDs, users, internal table names) are left out on purpose.
 
+## The released 0.1.38 in a notebook (December 4, 2026)
+
+Genie, the AI agent in Databricks, installed 0.1.38 from PyPI on serverless compute in a Free Edition workspace and ran it through the Python API on a 5-row `orders` table, merged from a 3-row `updates` table.
+
+- **The class rename:** `from bricksentry import Bricksentry, Sentry` works and `Sentry is Bricksentry`.
+- **Duplicate keys:** a MERGE matching on `id` and `status` inserted 3 rows instead of updating, leaving 2 duplicate keys: `block`. The same MERGE matching on `id` alone: `pass`, 1 row added and 2 changed.
+- **Signed changes:** an UPDATE that moved 10 from one row's `amount` to another's, total unchanged: `needs_human`, rule `money-moved` ("amount moved between rows: 1 up (+10), 1 down (-10), total unchanged"), with `rows_up=1`, `rows_down=1`, `sum_increase=10`, `sum_decrease=10`, `net_change=0`, `offsetting=True`. A control UPDATE (`upper(city)` on 2 rows): `pass`, no rules.
+- **Expected rows:** `expect={"changed": 2}` on a change of 3 rows: `needs_human`, rule `unexpected-row-count` ("changed: expected 2, got 3"). With 2 rows: `pass`.
+- **Isolation:** production kept its 5 original rows; its history showed only the table's creation and the setup write. All preview clones were dropped.
+- **Identity:** the backend's `identity()` returned the workspace and the user, and every ledger entry carried an `identity` field.
+- **Not applicable in a notebook:** `bricksentry preview` run as a command from the notebook couldn't sign in, because a notebook's credentials don't reach a separate process. The error says so and points to the Python API, which is the notebook path.
+- **Seen, not a bug:** serverless compute reset the home folder during the session, and one of six ledger lines went with it. The Claude Code hook reads the ledger on your own computer, so it isn't affected; the README now says how to keep a lasting record from a notebook. Preview results include the table owner's email in `owner` and `notify`, as intended; redact them before sharing a report.
+
 ## The Claude Code hook before 0.1.37 (December 1, 2026)
 
 The PreToolUse hook (`bricksentry hook pre-tool-use`) and the MCP server were run from the unreleased branch in Claude Code on a Mac against Databricks Free Edition. The test used a 1,000-row table keyed on `order_id`, the `agent-safe` policy and the serverless starter warehouse. Claude ran SQL through the `databricks api post /api/2.0/sql/statements` command, so every write went through the hook.
