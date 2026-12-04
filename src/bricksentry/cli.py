@@ -159,18 +159,24 @@ def assess(tables, git_base, cand_pairs, pr, fmt, output, comment, notify, fail_
 @click.option("--sql", "sql_text", default=None, help="The write statement. Use {{target}} or the table name.")
 @click.option("--file", "sql_file", type=click.Path(exists=True), default=None)
 @click.option("--key", "-k", "keys", multiple=True)
+@click.option("--expect-added", type=click.IntRange(min=0), default=None, help="Rows you expect the write to add.")
+@click.option("--expect-removed", type=click.IntRange(min=0), default=None, help="Rows you expect it to remove.")
+@click.option("--expect-changed", type=click.IntRange(min=0), default=None, help="Rows you expect it to change.")
 @click.option("--format", "fmt", type=click.Choice(["text", "json"]), default="text")
 @notify_opt
 @fail_opt
 @config_opt
-def preview(target, sql_text, sql_file, keys, fmt, notify, fail_on, config_path):
+def preview(target, sql_text, sql_file, keys, expect_added, expect_removed, expect_changed, fmt, notify, fail_on,
+            config_path):
     """Run a write against a sandbox clone of TARGET and show what it would change."""
     if not (sql_text or sql_file):
         raise click.UsageError("pass --sql or --file")
     sql = sql_text or Path(sql_file).read_text()
     s = _sentry(config_path)
     try:
-        out = s.preview_write(sql, target, keys=list(keys) or None)
+        expect = {k: v for k, v in (("added", expect_added), ("removed", expect_removed),
+                                    ("changed", expect_changed)) if v is not None}
+        out = s.preview_write(sql, target, keys=list(keys) or None, expect=expect or None)
     except PreviewGuardError as e:
         # A refused statement is an expected outcome, not a crash: say why and what to do instead.
         click.echo(click.style("Refused: ", fg="red", bold=True) + str(e), err=True)

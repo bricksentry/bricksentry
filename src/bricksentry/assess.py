@@ -18,7 +18,7 @@ from bricksentry.config import Config
 from bricksentry.diff import diff_tables
 from bricksentry.explain import explain_columns, explain_diff, explain_impact
 from bricksentry.lineage import LineageProvider, make_lineage
-from bricksentry.models import Assessment, ImpactNode, TableAssessment, TableDiff, Verdict
+from bricksentry.models import Assessment, ImpactNode, RuleHit, TableAssessment, TableDiff, Verdict
 from bricksentry.policy import ColumnContext, Policy
 from bricksentry.preview import rewrite_for_preview, sandbox_name, statement_head
 
@@ -216,8 +216,15 @@ class Bricksentry:
         target: str,
         keys: list[str] | None = None,
         keep: bool = False,
+        expect: dict[str, int] | None = None,
     ) -> dict[str, Any]:
-        """Run a write against a sandbox clone of ``target`` and return the assessment of its effect."""
+        """Run a write against a sandbox clone of ``target`` and return the assessment of its effect.
+
+        ``expect``: the rows you expect the statement to touch, any of ``added``, ``removed``,
+        ``changed`` (e.g. ``{"changed": 2}``). When the preview finds a different number, the
+        rule ``unexpected-row-count`` fires (needs_human; ``expect_mismatch`` in bricksentry.yml
+        sets the verdict). Unlisted counts aren't checked."""
+        expect = _check_expect(expect)
         spec = self.config.spec(target)
         keys = keys or spec.keys
         if not keys:
@@ -262,6 +269,10 @@ class Bricksentry:
                 ) from None
             diff = self.diff(target, result, keys=keys, table=target)
             assessment = self.assess([target], diffs={target: diff})
+            if expect:
+                self._apply_expect(assessment, diff, expect)
+                self._remember(assessment)
+                self._save(assessment)  # saved again: the copy assess() saved lacks the expectation
         finally:
             if not keep:
                 with no_time_limit():  # drop the clone even when the call ran out of time
@@ -275,6 +286,9 @@ class Bricksentry:
         self._record_preview(sql, target, diff, assessment)
         out = assessment.to_dict()
         out["preview"] = {"sandbox_table": result if keep else None, "executed_sql": rewritten}
+        if expect:
+            out["preview"]["expected"] = expect
+            out["preview"]["actual"] = {k: getattr(diff, f"{k}_rows") for k in expect}
         if created:
             out["preview"]["created_schema"] = schema
         return out
@@ -299,9 +313,33 @@ class Bricksentry:
                 "id": assessment.id,
                 "rules": sorted({h.rule for h in assessment.hits}),
                 "added": diff.added_rows, "removed": diff.removed_rows, "changed": diff.changed_rows,
+                "identity": self._identity(),
             })
         except Exception:
             pass
+
+    def _identity(self) -> dict[str, str] | None:
+        """The workspace and user the preview ran as, for the ledger. None if unknown."""
+        try:
+            return self.backend.identity()
+        except Exception:
+            return None
+
+    def _apply_expect(self, assessment: Assessment, diff: TableDiff, expect: dict[str, int]) -> None:
+        """Compare the rows the caller expected to touch with what the preview found."""
+        if diff.error:
+            return
+        actual = {k: getattr(diff, f"{k}_rows") for k in expect}
+        off = {k: (v, actual[k]) for k, v in expect.items() if actual[k] != v}
+        if not off:
+            return
+        what = ", ".join(f"{k}: expected {e:,}, got {a:,}" for k, (e, a) in off.items())
+        sampled = f" (counts from a {diff.sampled_pct:g}% sample)" if diff.sampled_pct else ""
+        v = Verdict(self.config.expect_mismatch)
+        t = assessment.tables[0]
+        t.hits.append(RuleHit("unexpected-row-count", v, t.table, f"rows touched differ from what was expected: {what}{sampled}"))
+        t.verdict = Verdict.worst([t.verdict, v])
+        assessment.verdict = Verdict.worst([x.verdict for x in assessment.tables])
 
     def was_previewed(self, assessment_id: str) -> bool:
         """True when the assessment came from preview_write (a direct write, not a PR)."""
@@ -422,3 +460,28 @@ def _first_line(e: BaseException) -> str:
 
 # The class's earlier name. Kept as an alias so code written for 0.1.37 and earlier keeps working.
 Sentry = Bricksentry
+
+
+_EXPECT_KEYS = ("added", "removed", "changed")
+
+
+def _check_expect(expect: dict[str, Any] | None) -> dict[str, int] | None:
+    """Validate ``expect``: counts of added, removed and/or changed rows, each a whole number >= 0."""
+    if not expect:
+        return None
+    if not isinstance(expect, dict):
+        raise ValueError("expect must be a mapping such as {\"changed\": 2}")
+    out: dict[str, int] = {}
+    for k, v in expect.items():
+        k = str(k).lower().removesuffix("_rows")
+        if k not in _EXPECT_KEYS:
+            raise ValueError(f"expect: unknown count {k!r}; use added, removed or changed")
+        if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+            try:
+                v = int(str(v))
+            except ValueError:
+                raise ValueError(f"expect: {k} must be a whole number >= 0, got {v!r}") from None
+            if v < 0:
+                raise ValueError(f"expect: {k} must be a whole number >= 0, got {v!r}")
+        out[k] = v
+    return out

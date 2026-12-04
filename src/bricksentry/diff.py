@@ -404,6 +404,32 @@ def _diff(
         )
         col_changes.append(cc)
 
+    # Signed deltas for numeric columns that changed: rows up / down and by how much.
+    # Their own query, so an overflow here can't cost the rest of the diff.
+    num = [(i, col) for i, col in enumerate(common)
+           if col_changes[i].changed_rows and backend.is_numeric(b_cols[col]) and backend.is_numeric(c_cols[col])]
+    if num:
+        parts = []
+        for i, col in num:
+            moved = f"{both} AND ({cmp(col)}) AND b.{q(col)} IS NOT NULL AND c.{q(col)} IS NOT NULL"
+            up, down = f"{moved} AND c.{q(col)} > b.{q(col)}", f"{moved} AND c.{q(col)} < b.{q(col)}"
+            parts += [
+                f"SUM(CASE WHEN {up} THEN 1 ELSE 0 END) AS up_n_{i}",
+                f"SUM(CASE WHEN {down} THEN 1 ELSE 0 END) AS down_n_{i}",
+                backend.exact_sum(f"CASE WHEN {up} THEN c.{q(col)} - b.{q(col)} ELSE 0 END", b_cols[col]) + f" AS up_s_{i}",
+                backend.exact_sum(f"CASE WHEN {down} THEN b.{q(col)} - c.{q(col)} ELSE 0 END", b_cols[col]) + f" AS down_s_{i}",
+            ]
+        try:
+            r = backend.query(f"{ctes} SELECT {', '.join(parts)} FROM b_src b FULL OUTER JOIN c_src c ON {join_on}")[0]
+            for i, _col in num:
+                cc = col_changes[i]
+                cc.rows_up, cc.rows_down = _int(r.get(f"up_n_{i}")) or 0, _int(r.get(f"down_n_{i}")) or 0
+                cc.sum_increase = _float(r.get(f"up_s_{i}")) or 0.0
+                cc.sum_decrease = _float(r.get(f"down_s_{i}")) or 0.0
+        except Exception as e:
+            first = str(e).strip().splitlines()[0][:200] if str(e).strip() else type(e).__name__
+            notes.append(f"Signed changes per column could not be computed. Engine said: {first}")
+
     masked_cols = [c for c, t in not_compared.items() if t == "masked"]
     other = {c: t for c, t in not_compared.items() if t != "masked"}
     if masked_cols:

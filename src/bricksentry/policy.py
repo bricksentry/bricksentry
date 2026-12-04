@@ -79,7 +79,7 @@ KNOWN_CONDITIONS = {
     "row_count_drop_pct_gt", "column_removed", "column_type_changed", "column_added",
     "duplicate_keys", "key_column_duplicates", "null_keys", "column", "sum_change_pct_gt", "null_increase_gt",
     "any_change", "diff_error", "lineage_error",
-    "changed_column", "changed_column_tag", "downstream_column_tag",
+    "changed_column", "changed_column_tag", "downstream_column_tag", "offsetting_change",
 }
 
 
@@ -287,6 +287,18 @@ def _match(
         # Everything below needs a diff.
         if diff is None:
             return False, ""
+        if cond == "offsetting_change":
+            # Values moved up in some rows and down in others with the total unchanged.
+            # true: any column; a name or list of patterns: only those columns.
+            pats = None if isinstance(val, bool) else [str(v).lower() for v in (val if isinstance(val, list) else [val])]
+            m = [c for c in diff.columns if c.offsetting
+                 and (pats is None or any(fnmatch.fnmatch(c.column.lower(), p) for p in pats))]
+            if bool(m) != bool(val):
+                return False, ""
+            if m:
+                reasons.append(", ".join(f"{c.column} moved between rows ({c.rows_up} up, {c.rows_down} down), "
+                                         "total unchanged" for c in m[:3]))
+            continue
         if cond == "duplicate_keys":
             dup = diff.duplicate_keys_candidate > diff.duplicate_keys_base
             if dup != bool(val):

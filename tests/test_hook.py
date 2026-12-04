@@ -211,7 +211,8 @@ def test_preview_write_records_the_ledger(sentry):
     assert e["changed"] == 9
     # names, versions, verdicts and counts only: never a value from the table
     assert set(e) == {"ts", "fingerprint", "target", "base_version", "verdict", "id", "rules", "added", "removed",
-                      "changed"}
+                      "changed", "identity"}
+    assert e["identity"] is None  # a local engine has no workspace or user to bind to
     assert (ledger.path().stat().st_mode & 0o777) == 0o600
 
 

@@ -63,6 +63,18 @@ def explain_diff(d: TableDiff, measures: list[str] | str | None = None, for_agen
 
         s += ". Totals: " + ", ".join(_sum_move(c, values=not for_agent) for c in moved[:3])
 
+    # Rows moved in opposite directions with the total unchanged: invisible in totals.
+    offset = [c for c in d.columns if c.offsetting]
+    for c in offset[:3]:
+        if for_agent:
+            s += (f". {c.column} moved between rows: {_n(c.rows_up)} up, {_n(c.rows_down)} down, "
+                  "total unchanged")
+        else:
+            from bricksentry.policy import _num
+
+            s += (f". {c.column} moved between rows: {_n(c.rows_up)} up (+{_num(c.sum_increase)}), "
+                  f"{_n(c.rows_down)} down (-{_num(c.sum_decrease)}), total unchanged")
+
     nulls = [
         c for c in d.columns
         if c.base_nulls is not None and c.candidate_nulls is not None and c.candidate_nulls > c.base_nulls

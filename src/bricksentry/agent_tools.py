@@ -185,6 +185,12 @@ def preview_write(
     keys: Annotated[
         list[str] | None, _desc("Optional key columns for the row diff. Omit to use keys from bricksentry.yml.")
     ] = None,
+    expect: Annotated[
+        dict[str, int] | None,
+        _desc("Optional: the rows you intend to touch, any of added, removed, changed, e.g. {\"changed\": 2}. "
+              "If the preview finds a different number, rule unexpected-row-count fires. Give it whenever "
+              "you know how many rows the statement should touch."),
+    ] = None,
 ) -> dict[str, Any]:
     """Dry-run ONE write statement on a disposable shallow clone of `target`,
     never on production, and report what it would change plus the policy verdict.
@@ -202,7 +208,7 @@ def preview_write(
     # join or a CTE could otherwise turn the counts into facts about a forbidden table).
     _gate_sql(s, "preview_write", [target], sql.replace("{{target}}", target))
     _gate_plan(s, "preview_write", target, sql.replace("{{target}}", target))
-    raw = s.preview_write(sql, target, keys=keys)
+    raw = s.preview_write(sql, target, keys=keys, expect=expect)
     a = s.get_assessment(raw["id"])
     out = agent_view.for_agent(a, s, {"preview": raw.get("preview")}) if a else agent_view.scrub(raw)
     agent_view.audit(s, "preview_write", [target], out)

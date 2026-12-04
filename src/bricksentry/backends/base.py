@@ -205,6 +205,12 @@ class Backend(ABC):
         rows = self.query(f"SELECT table_name FROM information_schema.tables WHERE {where}")
         return [{"name": r["table_name"], "created": None} for r in rows]
 
+    def identity(self) -> dict[str, str] | None:
+        """Who this backend runs as and where: ``{"workspace": ..., "user": ...}``. None when
+        there is nothing to bind to (a local engine). Used to tie a preview to the identity
+        and workspace it ran under."""
+        return None
+
     def current_version(self, table: str) -> int | None:
         return None
 

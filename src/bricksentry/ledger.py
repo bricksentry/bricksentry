@@ -1,7 +1,8 @@
 """The preview ledger: a record of every ``preview_write``, for the Claude Code hook.
 
 Each preview appends one JSON line: the statement's fingerprint, the target table,
-the version of the table the preview ran against, the verdict and the time. The
+the version of the table the preview ran against, the verdict, the time, and the
+workspace and user the preview ran as (on Databricks). The
 hook (``bricksentry hook pre-tool-use``) looks a write up here before it runs.
 
 The fingerprint ignores what can't change the meaning of a statement (whitespace,

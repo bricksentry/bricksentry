@@ -67,6 +67,8 @@ Start a new Codex session afterwards. `codex mcp list` should show `bricksentry`
 | A preview that got `block` | Denied, with the rules that fired |
 | No preview, a different statement, or a preview over 30 minutes old | Denied: preview this exact statement first |
 | The table changed since the preview | Denied: preview again |
+| The preview ran on another Databricks workspace | Denied: preview it on this one |
+| The preview ran as another user | Claude Code asks you |
 | DROP, TRUNCATE, ALTER, GRANT, REVOKE, VACUUM, RESTORE | Claude Code asks you |
 | SQL it can't read, several statements, or a write in a shell command it can't take apart | Claude Code asks you |
 
@@ -77,10 +79,11 @@ hook:
   enabled: true          # false turns it off for this project
   max_age_minutes: 30    # how long a preview stays valid
   check_version: true    # deny when the table changed since the preview
+  check_identity: true   # deny a preview from another workspace, ask for another user
   sql_tools: []          # extra regexes for MCP tool names that run SQL
 ```
 
-Each preview is noted in `~/.bricksentry/previews.jsonl` (table names, versions, verdicts and counts, never values); the hook denies any attempt to edit that file.
+Each preview is noted in `~/.bricksentry/previews.jsonl` (table names, versions, verdicts and counts, and on Databricks the workspace and user it ran as; never table values); the hook denies any attempt to edit that file.
 
 **What it can't see:** SQL run from a Python file or notebook (`spark.sql`), or through a tool it doesn't recognise. For a guarantee, also give the agent's Databricks identity no write access to production tables, as the main README describes under "Agents can't write to production".
 

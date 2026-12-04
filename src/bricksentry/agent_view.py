@@ -36,7 +36,7 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("bricksentry.audit")
 
-_DROP = {"samples", "base_sum", "candidate_sum"}
+_DROP = {"samples", "base_sum", "candidate_sum", "sum_increase", "sum_decrease", "net_change"}
 
 
 def for_agent(a: Assessment, sentry: Bricksentry, extra: dict[str, Any] | None = None) -> dict[str, Any]:

@@ -28,6 +28,11 @@ names and arguments.
    Write `{{target}}` where the table name goes, or the full three-part name. For a pipeline
    change already built into candidate (dev or PR) tables, use `assess_change(tables)` instead.
 
+   **Say how many rows you mean to touch.** When you know (fix 2 orders, delete 10 test rows),
+   pass `expect={"changed": 2}` (any of `added`, `removed`, `changed`). If the preview finds a
+   different number, `unexpected-row-count` fires: stop and explain the difference, don't widen
+   the expectation to match.
+
    **Get the key right; the verdict depends on it.** The key is the column or columns that
    identify one row in the table *as it is now* (usually its business id, such as `order_id`).
    If it's in `bricksentry.yml` under `tables:`, use that; otherwise pass `keys=[...]`.
@@ -79,8 +84,9 @@ names and arguments.
   `sample_pct` in `bricksentry.yml`.
 - **A tool call is denied with "bricksentry: no preview of this exact statement" (Claude Code
   hook):** call `preview_write` with that exact SQL and target, follow the verdict, then run the
-  statement unchanged. "changed since the preview" means preview again. Don't reword the statement
-  or run it another way to get past the hook.
+  statement unchanged. "changed since the preview" means preview again. "ran on a different
+  workspace" means the preview was for another workspace: preview it in this one. Don't reword the
+  statement or run it another way to get past the hook.
 
 ## What bricksentry refuses, and what to do instead
 

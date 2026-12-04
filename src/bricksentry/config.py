@@ -42,10 +42,10 @@ DEFAULT_CONFIG_NAMES = ("bricksentry.yml", "bricksentry.yaml", ".bricksentry.yml
 TOP_LEVEL_KEYS = {
     "backend", "sandbox_schema", "candidate_pattern", "sample_pct", "sample_guard",
     "assessment_store", "max_samples", "lineage", "tables", "policy", "notify", "agent_tables", "float_tolerance",
-    "hook",
+    "hook", "expect_mismatch",
 }
 TABLE_KEYS = {"keys", "key", "segment_by", "paths", "candidate", "measures"}
-HOOK_KEYS = {"enabled", "max_age_minutes", "check_version", "sql_tools"}
+HOOK_KEYS = {"enabled", "max_age_minutes", "check_version", "check_identity", "sql_tools"}
 NOTIFY_KEYS = {"on", "slack_webhook", "teams_webhook", "mentions", "run_url"}
 LINEAGE_KEYS = {
     "type", "depth", "lookback_days", "lineage_table", "tables_table", "tags_table", "max_nodes",
@@ -87,6 +87,15 @@ def _unknown(where: str, given: Any, known: set[str]) -> list[str]:
         near = difflib.get_close_matches(str(k), sorted(known), n=1, cutoff=0.6)
         out.append(f"{where}: unknown key {k!r} is ignored" + (f" (did you mean {near[0]!r}?)" if near else ""))
     return out
+
+
+def _expect_mismatch(v: Any) -> str:
+    if v is None:
+        return "needs_human"
+    s = str(v).strip().lower()
+    if s not in ("warn", "needs_human", "block"):
+        raise ValueError(f"expect_mismatch must be warn, needs_human or block, got {v!r}")
+    return s
 
 
 def config_warnings(data: dict[str, Any]) -> list[str]:
@@ -165,6 +174,7 @@ class Config:
     agent_tables: list[str] | None = None  # tables an agent may assess or preview (globs); None = all
     float_tolerance: float | None = None  # opt-in relative tolerance for FLOAT/DOUBLE compares
     hook: dict[str, Any] = field(default_factory=dict)  # Claude Code hook settings (see bricksentry.hook)
+    expect_mismatch: str = "needs_human"  # verdict when preview_write(expect=...) finds other row counts
     root: Path = field(default_factory=Path.cwd)
     warnings: list[str] = field(default_factory=list)
 
@@ -211,6 +221,7 @@ class Config:
             agent_tables=_agent_tables(data.get("agent_tables")),
             float_tolerance=_tolerance(data.get("float_tolerance")),
             hook=dict(data.get("hook") or {}),
+            expect_mismatch=_expect_mismatch(data.get("expect_mismatch")),
             root=root,
             warnings=config_warnings(data),
         )

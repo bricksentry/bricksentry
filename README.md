@@ -98,7 +98,7 @@ You need a SQL warehouse, `CREATE TABLE` on the schema you pick, and `SELECT` on
 Before a change reaches production, bricksentry answers three questions, in a
 pull-request comment for humans and in structured JSON for agents:
 
-1. **What does it do to the data?** A key-based data diff: added, removed and changed rows, schema changes, per-column changes, numeric totals, duplicate keys, and *where* the change is concentrated ("100% of affected rows are region = APAC").
+1. **What does it do to the data?** A key-based data diff: added, removed and changed rows, schema changes, per-column changes, numeric totals, signed changes per numeric column (rows up and down, and by how much, so money moved between rows shows even when the total doesn't move), duplicate keys, and *where* the change is concentrated ("100% of affected rows are region = APAC").
 2. **Who gets hurt?** The downstream blast radius from Unity Catalog lineage: tables, jobs, notebooks, Lakeflow pipelines, dashboards and queries, with owners and tags. Down to the column: which columns the change touched, whether they are tagged (for example `pii`), and which downstream columns they feed.
 3. **Is it safe, and how do I undo it?** A deterministic policy verdict (`pass` · `warn` · `needs_human` · `block`) and the exact `RESTORE TABLE … VERSION AS OF n` rollback.
 
@@ -147,7 +147,7 @@ bricksentry is listed in the [official MCP Registry](https://registry.modelconte
 |---|---|
 | `whats_downstream(table, depth, columns?)` | Downstream assets with owners and tags. Call it *before* editing. Pass the columns you'll change to see the downstream columns they feed and their tags. |
 | `rollback_plan(table)` | The restore SQL. Capture it *before* changing anything. |
-| `preview_write(sql, target, keys?)` | Runs one write against a **disposable shallow clone**, never production, and returns the diff plus verdict. |
+| `preview_write(sql, target, keys?, expect?)` | Runs one write against a **disposable shallow clone**, never production, and returns the diff plus verdict. `expect` (e.g. `{"changed": 2}`) states the rows the agent means to touch; a different count fires `unexpected-row-count`. |
 | `assess_change(tables, candidates?, pr?)` | Diffs prod vs. the candidate built by your change, plus lineage and policy. Returns a verdict and an `id`. |
 | `explain_diff(assessment_id or table)` | Plain-English summary. |
 | `safe_to_ship(assessment_id)` | `safe_to_ship`, the reasons, and an explicit `next_step` to follow. |
@@ -225,7 +225,7 @@ The agent also needs a way to run the checks: the MCP server above, or, in a Dat
 
 ### Make the check mandatory in Claude Code (hook)
 
-A skill and an instruction are still the agent's choice. The plugin also installs a Claude Code **PreToolUse hook** (`bricksentry hook pre-tool-use`) that runs before every Bash, file-edit and MCP tool call. When the call runs SQL against Databricks and the SQL writes to an existing table, the hook looks for a `preview_write` of that exact statement in the last 30 minutes: `pass` or `warn` on an unchanged table lets it run, `needs_human` makes Claude Code ask you, `block` or no preview denies it, and anything it can't read is sent to you. It never approves anything by itself. Details and settings are in the [plugin README](plugins/bricksentry/README.md#make-the-check-mandatory).
+A skill and an instruction are still the agent's choice. The plugin also installs a Claude Code **PreToolUse hook** (`bricksentry hook pre-tool-use`) that runs before every Bash, file-edit and MCP tool call. When the call runs SQL against Databricks and the SQL writes to an existing table, the hook looks for a `preview_write` of that exact statement in the last 30 minutes, run on the same Databricks workspace (a preview from another workspace is denied; one run as another user makes it ask): `pass` or `warn` on an unchanged table lets it run, `needs_human` makes Claude Code ask you, `block` or no preview denies it, and anything it can't read is sent to you. It never approves anything by itself. Details and settings are in the [plugin README](plugins/bricksentry/README.md#make-the-check-mandatory).
 
 ### Agents can't write to production (the recommended setup)
 
@@ -246,6 +246,7 @@ bricksentry policies                                    # list the policy templa
 bricksentry impact main.sales.orders                    # blast radius
 bricksentry diff main.sales.orders main.sales_pr_42.orders
 bricksentry preview main.sales.orders --sql "MERGE INTO {{target}} t USING updates u ON t.order_id = u.order_id WHEN MATCHED THEN UPDATE SET *"
+bricksentry preview main.sales.orders --sql "UPDATE {{target}} SET status = 'shipped' WHERE order_id IN (101, 202)" --expect-changed 2
 bricksentry assess --from-git origin/main --pr 42 --format markdown --fail-on needs_human
 bricksentry rollback main.sales.orders
 bricksentry check-last-change main.sales.orders             # the change a pipeline already made
@@ -360,7 +361,13 @@ print(a.verdict, a.notify)
 print(a.tables[0].summary)
 
 s.preview_write("DELETE FROM main.sales.orders WHERE status = 'test'", "main.sales.orders")
+
+# Say how many rows you mean to touch; a different number fires unexpected-row-count.
+s.preview_write("UPDATE main.sales.orders SET status = 'shipped' WHERE order_id IN (101, 202)",
+                "main.sales.orders", expect={"changed": 2})
 ```
+
+**Expected rows.** `expect` takes any of `added`, `removed` and `changed`. When the preview finds a different number, the rule `unexpected-row-count` fires with `needs_human`; set `expect_mismatch: block` (or `warn`) in bricksentry.yml to change that. Counts you leave out aren't checked. The CLI takes `--expect-added`, `--expect-removed` and `--expect-changed`.
 
 The Python API is for people: unlike the agent tools and the MCP server, its diffs include example rows (before and after values), so you can see what changed. Don't hand its output to an agent that shouldn't see the data; use the agent tools for that.
 
@@ -469,11 +476,13 @@ Use one directly with `policy: builtin:finance`, or write an editable copy with 
 
 ### Policy conditions
 
-`table` (glob) · `tag` · `downstream_tag` · `downstream_kind` · `downstream_count_gt` · `removed_pct_gt` · `added_pct_gt` · `changed_pct_gt` · `row_count_change_pct_gt` · `row_count_drop_pct_gt` · `column_removed` · `column_added` · `column_type_changed` · `duplicate_keys` · `key_column_duplicates` · `null_keys` · `sum_change_pct_gt` / `null_increase_gt` (optionally with `column`) · `changed_column` (glob) · `changed_column_tag` · `downstream_column_tag` · `any_change` · `diff_error` · `lineage_error`
+`table` (glob) · `tag` · `downstream_tag` · `downstream_kind` · `downstream_count_gt` · `removed_pct_gt` · `added_pct_gt` · `changed_pct_gt` · `row_count_change_pct_gt` · `row_count_drop_pct_gt` · `column_removed` · `column_added` · `column_type_changed` · `duplicate_keys` · `key_column_duplicates` · `null_keys` · `sum_change_pct_gt` / `null_increase_gt` (optionally with `column`) · `changed_column` (glob) · `changed_column_tag` · `downstream_column_tag` · `offsetting_change` (`true`, or column globs) · `any_change` · `diff_error` · `lineage_error`
 
 **The pii and certified gates skip changes that change nothing.** In the default policy, `pii-table` (the table is tagged `pii`) and `certified-downstream` (it feeds something tagged `certified`) fire only when the diff shows a change: rows added, removed or changed, a schema change or new duplicate keys. A rebuild identical to production passes. A failed or missing diff still counts as a possible change. To require a review of every pull request touching a PII table regardless, add a rule without `any_change`: `{name: pii-review, when: {tag: pii}, then: needs_human}`.
 
 **Column conditions** look only at the columns the change touched (changed values, new NULLs, dropped or retyped): `changed_column_tag: pii` matches when one of them is tagged `pii` in Unity Catalog, and `downstream_column_tag: certified` when one of them feeds a column tagged `certified`, following `system.access.column_lineage` up to `lineage.column_depth` hops (default 2; `0` turns it off). The default policy asks a human when a `pii` column changes; `strict`, `agent-safe` and `certified` also flag changes that feed certified columns.
+
+**Money moved between rows.** `offsetting_change` matches when a numeric column went up in some rows and down in others by the same total, so the column total didn't move: `{name: money-moved, when: {offsetting_change: amount}, then: needs_human}`. Totals alone can't show this; the signed changes in the diff can.
 
 All conditions in a `when` must hold. The most severe matching rule sets the verdict. Unknown conditions are rejected at load time, so a typo can't silently disable a rule.
 

@@ -43,6 +43,29 @@ class ColumnChange:
     base_sum: float | None = None
     candidate_sum: float | None = None
     samples: list[dict[str, Any]] = field(default_factory=list)
+    # Signed deltas over matched rows whose value changed and is not NULL on either side
+    # (numeric columns only): how many rows went up or down, and by how much in total.
+    # Moving 10 from one order to another shows rows_up 1, rows_down 1, net_change 0,
+    # which totals alone can't show.
+    rows_up: int | None = None
+    rows_down: int | None = None
+    sum_increase: float | None = None  # sum of (candidate - base) where it went up, >= 0
+    sum_decrease: float | None = None  # sum of (base - candidate) where it went down, >= 0
+
+    @property
+    def net_change(self) -> float | None:
+        if self.sum_increase is None or self.sum_decrease is None:
+            return None
+        return self.sum_increase - self.sum_decrease
+
+    @property
+    def offsetting(self) -> bool:
+        """Values moved up in some rows and down in others by the same total: the column
+        total didn't move, though rows did. Typical of money moved between records."""
+        if not self.rows_up or not self.rows_down or self.net_change is None:
+            return False
+        scale = max(abs(self.sum_increase or 0), abs(self.sum_decrease or 0), 1e-300)
+        return abs(self.net_change) <= 1e-9 * scale
 
     @property
     def sum_change_pct(self) -> float | None:
@@ -155,6 +178,8 @@ class TableDiff:
         for c, cc in zip(d["columns"], self.columns, strict=False):
             c["sum_change_pct"] = cc.sum_change_pct
             c["sum_moved_from_zero"] = cc.sum_moved_from_zero
+            c["net_change"] = cc.net_change
+            c["offsetting"] = cc.offsetting
         return d
 
     @classmethod

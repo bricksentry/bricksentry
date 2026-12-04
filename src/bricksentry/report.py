@@ -63,7 +63,7 @@ def _table_section(t: TableAssessment, max_downstream: int) -> list[str]:
         changed_cols = [c for c in d.columns if c.changed_rows or (c.sum_change_pct and abs(c.sum_change_pct) > 0.01)]
         if changed_cols:
             out += ["<details><summary>Column changes</summary>", "",
-                    "| Column | Rows changed | Nulls (base → cand.) | Sum change |", "|---|---:|---|---:|"]
+                    "| Column | Rows changed | Up / down | Nulls (base → cand.) | Sum change |", "|---|---:|---|---|---:|"]
             for c in sorted(changed_cols, key=lambda c: -c.changed_rows):
                 if c.sum_change_pct is not None:
                     sc = f"{c.sum_change_pct:+.2f}%"
@@ -71,7 +71,13 @@ def _table_section(t: TableAssessment, max_downstream: int) -> list[str]:
                     sc = "from 0" if _hide_values(t, c.column) else f"0 → {c.candidate_sum:,}"
                 else:
                     sc = "–"
-                out.append(f"| `{c.column}` | {c.changed_rows:,} | {c.base_nulls} → {c.candidate_nulls} | {sc} |")
+                if c.rows_up is None:
+                    ud = "–"
+                elif _hide_values(t, c.column) or c.sum_increase is None:
+                    ud = f"{c.rows_up:,} ↑ / {c.rows_down:,} ↓"
+                else:
+                    ud = f"{c.rows_up:,} ↑ +{_fmt(c.sum_increase)} / {c.rows_down:,} ↓ -{_fmt(c.sum_decrease)}"
+                out.append(f"| `{c.column}` | {c.changed_rows:,} | {ud} | {c.base_nulls} → {c.candidate_nulls} | {sc} |")
             samples = [c for c in changed_cols if c.samples]
             if samples:
                 out += ["", "**Sample changes**", ""]
@@ -128,3 +134,9 @@ def _hide_values(t: TableAssessment, column: str) -> bool:
     """Values in a pii-tagged table or column never appear in a report, which a pull
     request may show to people who can't read the table."""
     return _is_pii(t.tags) or _is_pii(t.column_tags.get(column))
+
+
+def _fmt(v: float | None) -> str:
+    if v is None:
+        return "–"
+    return f"{v:,.2f}".rstrip("0").rstrip(".") if v != int(v) else f"{int(v):,}"

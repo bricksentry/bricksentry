@@ -18,6 +18,8 @@ A matching preview: block                       deny, with the rules that fired
 No preview, a different statement, or a          deny: preview this exact statement first
 preview older than ``max_age_minutes``
 The table changed since the preview             deny: preview again
+The preview ran on another workspace            deny: preview it here
+The preview ran as another user                 ask
 DROP, TRUNCATE, ALTER, GRANT, REVOKE,            ask (these can't be previewed)
 VACUUM, RESTORE
 SQL it can't read, or several statements        ask
@@ -36,6 +38,7 @@ Settings (all optional), under ``hook:`` in bricksentry.yml::
       enabled: true            # false turns the hook off for this project
       max_age_minutes: 30      # how long a preview stays valid
       check_version: true      # deny when the table changed since the preview
+      check_identity: true     # deny a preview from another workspace, ask for another user
       sql_tools: []            # extra regexes for MCP tool names that run SQL
 
 What it can't see: SQL run from a Python file or notebook (``spark.sql``), or through a
@@ -298,6 +301,17 @@ def decide_statement(sql: str, ctx: Context) -> Decision:
         return _ask(f"the preview says NEEDS_HUMAN ({_summary(entry)}). Approve only if you've reviewed this change.")
     if verdict not in ("pass", "warn"):
         return _ask(f"the preview has an unknown verdict {verdict!r}.")
+    who = entry.get("identity")
+    if bool(_setting(cfg, "check_identity", True)) and isinstance(who, dict) and who.get("workspace"):
+        ok, now_who = ctx.call(lambda: ctx.backend().identity())
+        if not ok or not isinstance(now_who, dict):
+            return _ask(f"couldn't confirm this write runs where the preview ran ({who.get('workspace')}).")
+        if (now_who.get("workspace") or "") != who["workspace"]:
+            return _deny(f"the preview of this statement ran on a different workspace ({who['workspace']}), not "
+                         f"{now_who.get('workspace') or 'this one'}. Preview it here before running it.")
+        if (now_who.get("user") or "") != (who.get("user") or ""):
+            return _ask(f"the preview of this statement ran as {who.get('user') or 'another identity'}, not "
+                        f"{now_who.get('user') or 'the current one'}. Approve only if that's expected.")
     base = entry.get("base_version")
     if bool(_setting(cfg, "check_version", True)) and base is not None:
         ok, now = ctx.call(lambda: ctx.backend().current_version(target))

@@ -1,7 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.1.38 (2026-12-04)
 
+Three items from beta feedback, and the class name.
+
+- **Signed changes per numeric column.** For every numeric column that changed, the diff now counts the rows that went up and down and sums by how much (`rows_up`, `rows_down`, `sum_increase`, `sum_decrease`, plus `net_change` and `offsetting` in JSON). Moving $10 from one order to another used to show only "2 rows changed, total unchanged"; it now reads "amount moved between rows: 1 up (+10), 1 down (-10), total unchanged", and the PR comment's column table has an Up / down column. Only matched rows whose value is non-NULL on both sides count; NULL changes stay in `changed_rows` and the null counts. Agents get the row counts and `offsetting`, never the amounts. The deltas run as their own query, so a failure there adds a note instead of failing the diff. From a reader's test on X.
+- **New policy condition `offsetting_change`**: `true`, or column globs. Matches when a column moved up in some rows and down in others by the same total: `{name: money-moved, when: {offsetting_change: amount}, then: needs_human}`. Not in the built-in templates.
+- **Expected vs actual rows.** `preview_write(..., expect={"changed": 2})` (any of `added`, `removed`, `changed`) states the rows you mean to touch. When the preview finds a different number, rule `unexpected-row-count` fires with `needs_human`; `expect_mismatch: warn | needs_human | block` in bricksentry.yml sets that verdict. The CLI takes `--expect-added`, `--expect-removed`, `--expect-changed`, the MCP tool takes `expect`, and the Agent Skill tells agents to pass it whenever they know the count. The preview output shows `expected` and `actual`. From a reader's suggestion on X.
+- **Previews are bound to where they ran.** On Databricks each ledger entry records the workspace host and the user or service principal the preview ran as. The Claude Code hook denies a write whose matching preview ran on another workspace (the same statement previewed on dev no longer clears prod) and asks when it ran as another user. `hook.check_identity: false` turns this off. Entries written by older servers have no identity and are matched as before. The hook may now read the current user from your workspace for a matched write.
 - **The main class is now `Bricksentry`, matching the product name.** `from bricksentry import Bricksentry`, then `Bricksentry()` works exactly as before. `Sentry` stays as an alias of the same class, so existing notebooks, jobs and tests keep working unchanged; nothing is deprecated. The README, docs, examples and the Agent Skill now use `Bricksentry`.
 
 ## 0.1.37 (2026-12-01)

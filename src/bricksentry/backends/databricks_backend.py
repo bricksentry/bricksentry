@@ -56,6 +56,15 @@ class DatabricksBackend(Backend):
         self.start_timeout_s = start_timeout_s  # waiting for a stopped warehouse to start
         self._checked_at: float | None = None
 
+    def identity(self) -> dict[str, str] | None:
+        """The workspace host and the user (or service principal) this client runs as."""
+        if getattr(self, "_identity", None) is None:
+            host = str(getattr(getattr(self.client, "config", None), "host", "") or "").rstrip("/").lower()
+            me = self.client.current_user.me()
+            user = getattr(me, "user_name", None) or getattr(me, "application_id", None) or getattr(me, "id", None)
+            self._identity = {"workspace": host, "user": str(user or "")}
+        return self._identity
+
     # --- execution ---------------------------------------------------------
     def ensure_warehouse(self) -> None:
         """Make sure the SQL warehouse is running before the first query (and again
