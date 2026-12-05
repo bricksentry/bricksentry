@@ -119,6 +119,10 @@ AI now writes much of our pipeline code, and checking what that code does to the
 
 ## For AI agents: the MCP server
 
+[![bricksentry/bricksentry MCP server](https://glama.ai/mcp/servers/bricksentry/bricksentry/badges/score.svg)](https://glama.ai/mcp/servers/bricksentry/bricksentry)
+
+The MCP server is listed on [Glama](https://glama.ai/mcp/servers/bricksentry/bricksentry), where you can browse its tools, check their quality score and try the server in the [MCP Inspector](https://glama.ai/mcp/inspector) before installing.
+
 The quickest way to connect an agent is the `bricksentry-mcp` package, which installs bricksentry with its MCP and Databricks extras. With [uv](https://docs.astral.sh/uv/) there is nothing to install first:
 
 ```bash
