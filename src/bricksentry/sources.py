@@ -101,7 +101,7 @@ def snapshot(backend: Any, sql: str, target: str, dialect: str) -> dict[str, Any
     try:
         tables, funcs = statement_refs(body.strip().rstrip(";"), dialect)
     except PermissionError as e:
-        return incomplete(f"couldn't list the tables the statement reads ({e})")
+        return incomplete(_plain_reason(str(e)))
     try:
         _walk(backend, dialect, target, tables, funcs, out, 0)
     except _Incomplete as e:
@@ -109,6 +109,16 @@ def snapshot(backend: Any, sql: str, target: str, dialect: str) -> dict[str, Any
     except Exception as e:  # a catalog error: don't guess
         return incomplete(f"couldn't read the catalog to pin the statement's sources ({str(e).splitlines()[0][:200]})")
     return out
+
+
+def _plain_reason(msg: str) -> str:
+    if "Table functions" in msg:
+        return "it reads a table function or a dynamic table name"
+    if "Path-based" in msg:
+        return "it reads a path-based table"
+    if "Exactly one statement" in msg:
+        return "it isn't exactly one statement"
+    return "its SQL couldn't be parsed to list the tables it reads"
 
 
 class _Incomplete(Exception):

@@ -135,8 +135,9 @@ def test_sources_through_sql_functions_are_followed():
 ])
 def test_sources_that_cant_be_pinned_make_the_snapshot_incomplete(sql):
     s = snap(Catalog(), sql)
-    assert not s["complete"] and s["reason"]
-    assert check(Catalog(), s)[0] == "ask"
+    assert not s["complete"] and s["reason"].startswith("it reads a ")
+    kind, reason = check(Catalog(), s)
+    assert kind == "ask" and "couldn't pin every table" in reason and "agent" not in reason
 
 
 def test_a_catalog_error_makes_the_snapshot_incomplete():
