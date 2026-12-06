@@ -6,7 +6,7 @@ Independently verifies the published results for the six preview_write cases
 scratch schema; never reads or writes any other table.
 
 Usage:
-    pip install "bricksentry[databricks]==0.1.38"
+    pip install "bricksentry[databricks]>=0.1.39"
     export BRICKSENTRY_TEST_WAREHOUSE_ID=<id>   # optional, first warehouse used otherwise
     export BRICKSENTRY_TEST_CATALOG=workspace   # optional
     python verify_databricks.py
