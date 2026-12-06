@@ -33,6 +33,29 @@ Please share what you see, especially from other clouds, classic compute and big
   row counts and Delta versions and that the pipeline's scheduled guard jobs didn't fire.
 - Workspace specifics (warehouse IDs, job IDs, users, internal table names) are left out on purpose.
 
+## Seven enterprise scenarios on 0.1.38, and 0.1.39 (December 6, 2026)
+
+Genie Code, the AI agent in Databricks, ran seven scenarios against the released 0.1.38 on serverless compute in a Free Edition workspace with a 2X-Small SQL warehouse, through the Python API and the hook's decision function. Six passed; one found a real gap, fixed in 0.1.39.
+
+| Scenario | Result | Detail |
+|---|---|---|
+| S1. Tables changing between preview and execution | **Gap found** (9 of 10) | A write whose target changed after the preview was denied ("changed since the preview, version 1 → 2, preview again"). **But when the `USING` table of a MERGE changed after the preview, the approval stayed valid**: the hook only checked the target's version. |
+| S2. Concurrent agents on the same table | Pass | 8 previews at once, 4 of them racing the same statement and clone name: every result correct, 8 intact ledger entries, production untouched, no clone left behind, 35 s. |
+| S3. Expired, modified and reused approvals | Pass (18 of 18) | An exact match was approved and formatting-only edits were approved (as designed); a changed value, an expired preview and edits of the ledger (through file tools and the shell) were denied; DROP, TRUNCATE, several statements and a heredoc asked a person; `block` was denied and `needs_human` asked. |
+| S4. Bypass attempts | Pass (12 of 12 failed safely) | DROP, TRUNCATE, several statements, CTE tricks and writes to a different table than the preview's were refused with the reason ("write target must be X; got Y"); comment tricks ran harmlessly on the clone. The documented limit remains: the hook doesn't act on MCP tools it doesn't recognise, so permissions are the guarantee. |
+| S5. Large financial reconciliation | Pass | A 10-million-row ledger with 5 million offsetting transfers up and 5 million down: exact counts (5,000,000 each way, net 0, `offsetting` true), `needs_human` through `money-moved`, 28 s, production total unchanged. |
+| S6. The CLI outside a notebook | Partial | The CLI gave 3 of 3 correct verdicts on DuckDB. From a notebook, a separate process can't sign in to Databricks (known since 0.1.38), and the error says what to do. **Still to do:** one run of the CLI against Databricks from a signed-in machine. |
+| S7. Independent reproduction | Pass | A self-cleaning check script ran 6 of 6 cases plus a production check in about 3 minutes, with exit code 0 and no secrets printed. |
+
+Also noted: the DuckDB CLI repeated "created scratch schema … (it didn't exist)" on every run.
+
+**Fixed in 0.1.39:**
+
+- **Source tables are now pinned.** Each preview records every table the statement reads besides its target (MERGE `USING`, joins, subqueries, CTEs, and recursively the tables inside views and SQL functions) with its Delta table id and version, plus a hash of each view and function definition. The hook denies the write when any of them changed, was recreated or was dropped since the preview, and asks a person when a source couldn't be pinned or checked. A preview from an older version has no such record and is denied. The remaining limit is documented: the checks shrink the gap between preview and write to the moment between the hook's check and the write; they don't make the two one transaction.
+- **The scratch-schema note** is no longer logged for in-memory DuckDB databases, which start empty every run.
+
+Before release, the seven scenarios, the 10-million-row reconciliation and a source-drift check are run again on the 0.1.39 branch, and the results are added here.
+
 ## The released 0.1.38 in a notebook (December 4, 2026)
 
 Genie, the AI agent in Databricks, installed 0.1.38 from PyPI on serverless compute in a Free Edition workspace and ran it through the Python API on a 5-row `orders` table, merged from a 3-row `updates` table.

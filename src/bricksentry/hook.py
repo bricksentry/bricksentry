@@ -18,6 +18,13 @@ A matching preview: block                       deny, with the rules that fired
 No preview, a different statement, or a          deny: preview this exact statement first
 preview older than ``max_age_minutes``
 The table changed since the preview             deny: preview again
+A table it reads (MERGE source, join,            deny: preview again
+subquery, view, SQL function) changed,
+was recreated or dropped since the preview
+A preview from before 0.1.39 (no record of       deny: preview again
+the tables it reads)
+A source the preview couldn't pin down           ask
+(table function, path, unreadable version)
 The preview ran on another workspace            deny: preview it here
 The preview ran as another user                 ask
 DROP, TRUNCATE, ALTER, GRANT, REVOKE,            ask (these can't be previewed)
@@ -39,7 +46,12 @@ Settings (all optional), under ``hook:`` in bricksentry.yml::
       max_age_minutes: 30      # how long a preview stays valid
       check_version: true      # deny when the table changed since the preview
       check_identity: true     # deny a preview from another workspace, ask for another user
+      check_sources: true      # deny when a table the statement reads changed since the preview
       sql_tools: []            # extra regexes for MCP tool names that run SQL
+
+Checking versions narrows the time between the preview and the write to the moment between
+the hook's check and the write itself; it doesn't make the two atomic. A table can still
+change in that moment. See ``bricksentry.sources``.
 
 What it can't see: SQL run from a Python file or notebook (``spark.sql``), or through a
 tool it doesn't recognise. For a guarantee, give the agent's Databricks identity no
@@ -320,8 +332,22 @@ def decide_statement(sql: str, ctx: Context) -> Decision:
         if int(now) != int(base):
             return _deny(f"{target} changed since the preview (version {base} -> {now}). Preview the statement "
                          "again before running it.")
+    note = ""
+    if bool(_setting(cfg, "check_sources", True)):
+        recorded = entry.get("sources")
+        if not isinstance(recorded, dict):
+            return _deny("this preview was recorded by a bricksentry older than 0.1.39, which didn't note the "
+                         "tables the statement reads. Preview the statement again with the current version, then "
+                         "run it unchanged.")
+        from bricksentry import sources
+
+        problem = sources.check(ctx.backend, recorded, ctx.call)
+        if problem:
+            kind, reason = problem
+            return _deny(reason) if kind == "deny" else _ask(reason + ". Approve only if you've checked.")
+        note = f"; {sources.describe(recorded)}"
     return Decision("context", f"bricksentry: this write matches a preview that got {verdict.upper()} "
-                               f"({_summary(entry)}).")
+                               f"({_summary(entry)}{note}).")
 
 
 # ---- the hook ------------------------------------------------------------------

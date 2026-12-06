@@ -260,6 +260,7 @@ class Bricksentry:
             result = clone + "_out"
             rewritten = rewritten[: lead + m.start("name")] + ".".join(
                 self.backend.quote(p) for p in result.split(".")) + rewritten[lead + m.end("name"):]
+        before = self._sources(sql, target)
         try:
             try:
                 self.backend.execute(rewritten)
@@ -267,6 +268,7 @@ class Bricksentry:
                 raise RuntimeError(
                     f"The statement failed on the preview clone, so production was not touched: {_first_line(e)}"
                 ) from None
+            sources = self._sources_settled(before, sql, target)
             diff = self.diff(target, result, keys=keys, table=target)
             assessment = self.assess([target], diffs={target: diff})
             if expect:
@@ -283,7 +285,7 @@ class Bricksentry:
                         except Exception:
                             pass
         self._previewed.add(assessment.id)
-        self._record_preview(sql, target, diff, assessment)
+        self._record_preview(sql, target, diff, assessment, sources)
         out = assessment.to_dict()
         out["preview"] = {"sandbox_table": result if keep else None, "executed_sql": rewritten}
         if expect:
@@ -293,7 +295,27 @@ class Bricksentry:
             out["preview"]["created_schema"] = schema
         return out
 
-    def _record_preview(self, sql: str, target: str, diff: TableDiff, assessment: Assessment) -> None:
+    def _sources(self, sql: str, target: str) -> dict[str, Any]:
+        """The state of every table the statement reads besides its target (bricksentry.sources)."""
+        from bricksentry import sources
+
+        dialect = "duckdb" if getattr(self.backend, "name", "") == "duckdb" else "databricks"
+        return sources.snapshot(self.backend, sql, target, dialect)
+
+    def _sources_settled(self, before: dict[str, Any], sql: str, target: str) -> dict[str, Any]:
+        """The snapshot, taken again after the preview ran: a source that changed while the
+        preview read it makes the snapshot incomplete, so the hook asks instead of approving."""
+        if not before.get("objects") or not before.get("complete"):
+            return before
+        after = self._sources(sql, target)
+        from bricksentry import sources
+
+        if sources.same_snapshot(before, after):
+            return before
+        return {"complete": False, "reason": "a source changed while the preview ran", "objects": before["objects"]}
+
+    def _record_preview(self, sql: str, target: str, diff: TableDiff, assessment: Assessment,
+                        sources: dict[str, Any] | None = None) -> None:
         """Note the preview in the ledger the Claude Code hook reads. Never fails the preview."""
         try:
             import time
@@ -314,6 +336,8 @@ class Bricksentry:
                 "rules": sorted({h.rule for h in assessment.hits}),
                 "added": diff.added_rows, "removed": diff.removed_rows, "changed": diff.changed_rows,
                 "identity": self._identity(),
+                "sources": sources if sources is not None else
+                {"complete": False, "reason": "sources weren't recorded", "objects": {}},
             })
         except Exception:
             pass

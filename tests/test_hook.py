@@ -25,10 +25,16 @@ def run(config, backend):
     return _run
 
 
-def add(sql, target="sales.orders", verdict="pass", base_version=None, age_s=0, **extra):
-    ledger.record({"ts": time.time() - age_s, "fingerprint": ledger.fingerprint(sql, target, "duckdb"),
-                   "target": target, "verdict": verdict, "base_version": base_version, "id": "a1",
-                   "rules": extra.get("rules", []), "added": 0, "removed": 5, "changed": 0})
+NO_SOURCES = {"complete": True, "reason": None, "objects": {}}
+
+
+def add(sql, target="sales.orders", verdict="pass", base_version=None, age_s=0, sources=NO_SOURCES, **extra):
+    e = {"ts": time.time() - age_s, "fingerprint": ledger.fingerprint(sql, target, "duckdb"),
+         "target": target, "verdict": verdict, "base_version": base_version, "id": "a1",
+         "rules": extra.get("rules", []), "added": 0, "removed": 5, "changed": 0}
+    if sources is not None:
+        e["sources"] = sources
+    ledger.record(e)
 
 
 @pytest.fixture
@@ -211,7 +217,7 @@ def test_preview_write_records_the_ledger(sentry):
     assert e["changed"] == 9
     # names, versions, verdicts and counts only: never a value from the table
     assert set(e) == {"ts", "fingerprint", "target", "base_version", "verdict", "id", "rules", "added", "removed",
-                      "changed", "identity"}
+                      "changed", "identity", "sources"}
     assert e["identity"] is None  # a local engine has no workspace or user to bind to
     assert (ledger.path().stat().st_mode & 0o777) == 0o600
 
@@ -256,7 +262,7 @@ def test_hook_settings_typos_warn():
 def test_backticked_names_match_on_databricks(run):
     cfg = Config.from_dict({"backend": {"type": "databricks"}, "sandbox_schema": "main.sandbox"})
     ledger.record({"ts": time.time(), "fingerprint": ledger.fingerprint("DELETE FROM main.sales.orders WHERE x = 1"),
-                   "target": "main.sales.orders", "verdict": "pass", "base_version": None})
+                   "target": "main.sales.orders", "verdict": "pass", "base_version": None, "sources": NO_SOURCES})
     e = ev(MCP_SQL, statement="DELETE FROM `main`.`sales`.`orders` WHERE x = 1")
     assert run(e, cfg=cfg, be=Versions(1)).kind == "context"
 

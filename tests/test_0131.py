@@ -80,7 +80,9 @@ def test_created_scratch_schema_is_reported(sentry, caplog):
     with caplog.at_level(logging.WARNING, logger="bricksentry"):
         out = sentry.preview_write("UPDATE {{target}} SET status = 'x' WHERE order_id = 1", "sales.orders")
     assert out["preview"]["created_schema"] == "sandbox"
-    assert "created scratch schema sandbox" in caplog.text
+    # in-memory DuckDB starts empty every run, so the log line would be noise (0.1.39);
+    # file databases and Databricks still log it (tests/test_0139.py)
+    assert "created scratch schema sandbox" not in caplog.text
     caplog.clear()
     with caplog.at_level(logging.WARNING, logger="bricksentry"):
         out = sentry.preview_write("UPDATE {{target}} SET status = 'y' WHERE order_id = 1", "sales.orders")

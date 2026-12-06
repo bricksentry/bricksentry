@@ -20,6 +20,9 @@ class DuckDBBackend(Backend):
                 raise ImportError("DuckDB backend needs `pip install bricksentry[duckdb]`") from e
             connection = duckdb.connect(database)
         self.con = connection
+        # An in-memory database starts empty every run, so its scratch schema is always new:
+        # saying so on every run is noise.
+        self.transient = connection is not None and database == ":memory:"
 
     def query(self, sql: str) -> list[dict[str, Any]]:
         cur = self.con.execute(sql)

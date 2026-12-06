@@ -191,6 +191,8 @@ class Backend(ABC):
         existed = self.schema_exists(schema)
         self.execute(f"CREATE SCHEMA IF NOT EXISTS {self.qualified(schema)}")
         if existed is False:
+            if getattr(self, "transient", False):
+                return True
             log.warning("bricksentry: created scratch schema %s (it didn't exist). bricksentry only puts "
                         "temporary clones there; drop it when you no longer need it.", schema)
             return True
@@ -213,6 +215,12 @@ class Backend(ABC):
 
     def current_version(self, table: str) -> int | None:
         return None
+
+    def table_state(self, table: str) -> dict[str, Any] | None:
+        """``{"id": table id or None, "version": int}`` for a versioned table, None when the
+        engine has no versions or the table can't be read. A recreated table gets a new id."""
+        v = self.current_version(table)
+        return None if v is None else {"id": None, "version": int(v)}
 
     def history(self, table: str, limit: int = 50) -> list[dict[str, Any]]:
         """Table history rows (version, timestamp, operation, ...), newest first."""

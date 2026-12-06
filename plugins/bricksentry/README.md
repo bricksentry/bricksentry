@@ -67,6 +67,9 @@ Start a new Codex session afterwards. `codex mcp list` should show `bricksentry`
 | A preview that got `block` | Denied, with the rules that fired |
 | No preview, a different statement, or a preview over 30 minutes old | Denied: preview this exact statement first |
 | The table changed since the preview | Denied: preview again |
+| A table the statement reads changed, was recreated or was dropped since the preview (a MERGE source, a join or subquery, and tables inside views and SQL functions) | Denied: preview again |
+| A preview made by a bricksentry older than 0.1.39 | Denied: preview again |
+| A table the statement reads that the preview couldn't pin down (a table function, a path, a version it couldn't read) | Claude Code asks you |
 | The preview ran on another Databricks workspace | Denied: preview it on this one |
 | The preview ran as another user | Claude Code asks you |
 | DROP, TRUNCATE, ALTER, GRANT, REVOKE, VACUUM, RESTORE | Claude Code asks you |
@@ -80,10 +83,13 @@ hook:
   max_age_minutes: 30    # how long a preview stays valid
   check_version: true    # deny when the table changed since the preview
   check_identity: true   # deny a preview from another workspace, ask for another user
+  check_sources: true    # deny when a table the statement reads changed since the preview
   sql_tools: []          # extra regexes for MCP tool names that run SQL
 ```
 
-Each preview is noted in `~/.bricksentry/previews.jsonl` (table names, versions, verdicts and counts, and on Databricks the workspace and user it ran as; never table values); the hook denies any attempt to edit that file.
+Each preview is noted in `~/.bricksentry/previews.jsonl` (table names, versions, verdicts and counts, the Delta id and version of every table the statement reads, hashes of the views and functions in between, and on Databricks the workspace and user it ran as; never table values); the hook denies any attempt to edit that file.
+
+**What version checks can't do:** they shrink the gap between the preview and the write to the moment between the hook's check and the write itself. A table can still change in that moment; nothing makes the check and the write one transaction. Writers that commit to the same tables all the time (streaming jobs, frequent MERGEs) make a preview go stale quickly, and the hook will ask you to preview again.
 
 **What it can't see:** SQL run from a Python file or notebook (`spark.sql`), or through a tool it doesn't recognise. For a guarantee, also give the agent's Databricks identity no write access to production tables, as the main README describes under "Agents can't write to production".
 

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.1.39 (unreleased)
+
+From an enterprise-scenario test of 0.1.38 by an AI agent (Genie Code) on Databricks Free Edition (see VALIDATION.md). Six of seven scenarios passed; this release fixes the gap the seventh found.
+
+- **A write is approved only while the tables it reads are unchanged.** The Claude Code hook already denied a write when its target changed after the preview. It didn't notice when a table the statement *reads* changed: a MERGE previewed against one version of its `USING` table could run against another and do something the preview never showed. Each preview now records every source with a real SQL parser: MERGE `USING`, joins and subqueries, CTEs (resolved to the tables they read), any number of tables, and, followed recursively, the tables inside views and SQL functions. For each table it records the Delta table id and version; for each view or function, a hash of its definition. The hook checks them again before the write:
+  - all unchanged: the write goes ahead as before, and the context says how many sources were checked;
+  - a source written to, replaced (`CREATE OR REPLACE`), dropped, or dropped and created again under the same name (new table id, even at the same version); a view or function redefined or dropped; a view replaced by a table: denied, preview again;
+  - a source the preview couldn't pin down (a table function such as `read_files`, a path-based table, `IDENTIFIER(...)`, a version or definition it couldn't read, nesting deeper than 5 or more than 50 sources) or a check that fails now: Claude Code asks you;
+  - a source that changed while the preview itself was running (the snapshot is taken before and after): Claude Code asks you.
+  - A preview recorded by an older bricksentry has no source record, so the hook denies it and asks for a fresh preview. Previews expire after 30 minutes anyway.
+  - `hook.check_sources: false` turns this off. On engines without table versions (DuckDB), sources can't be pinned, so the hook asks.
+  - The ledger gains a `sources` field: names, ids, versions and definition hashes, never table values.
+  - **The limit, now documented:** version checks shrink the gap between the preview and the write to the moment between the hook's check and the write itself. They don't make the check and the write one transaction, so a table can still change in that moment.
+- **The DuckDB scratch-schema note is no longer repeated on every run.** An in-memory database starts empty each time, so "created scratch schema … (it didn't exist)" appeared on every run. It's no longer logged for in-memory databases; file databases and Databricks still say it once, and the JSON still reports `created_schema`.
+
 ## 0.1.38 (2026-12-04)
 
 Three items from beta feedback, and the class name.

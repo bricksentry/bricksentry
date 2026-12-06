@@ -368,6 +368,18 @@ class DatabricksBackend(Backend):
         v = rows[0].get("version")
         return int(v) if v is not None else None
 
+    def table_state(self, table: str) -> dict[str, Any] | None:
+        # The Delta table id changes when a table is dropped and created again under the same
+        # name; the version changes with every write (CREATE OR REPLACE included).
+        try:
+            detail = self.query(f"DESCRIBE DETAIL {self.qualified(table)}")
+        except Exception:
+            return None
+        v = self.current_version(table)
+        if v is None:
+            return None
+        return {"id": (detail[0].get("id") if detail else None), "version": int(v)}
+
     def history(self, table: str, limit: int = 50) -> list[dict[str, Any]]:
         return self.query(f"DESCRIBE HISTORY {self.qualified(table)} LIMIT {int(limit)}")
 

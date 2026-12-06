@@ -85,7 +85,8 @@ class Who:
 def add(identity):
     ledger.record({"ts": time.time(), "fingerprint": ledger.fingerprint(SQL, "sales.orders", "duckdb"),
                    "target": "sales.orders", "verdict": "pass", "base_version": 7, "id": "a1", "rules": [],
-                   "added": 0, "removed": 0, "changed": 9, "identity": identity})
+                   "added": 0, "removed": 0, "changed": 9, "identity": identity,
+                   "sources": {"complete": True, "reason": None, "objects": {}}})
 
 
 @pytest.fixture

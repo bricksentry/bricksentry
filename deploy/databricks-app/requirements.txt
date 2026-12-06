@@ -1,1 +1,1 @@
-bricksentry[databricks,mcp]==0.1.38
+bricksentry[databricks,mcp]==0.1.39
