@@ -340,3 +340,54 @@ def test_a_file_database_still_announces_it(tmp_path, caplog):
         assert b.ensure_schema("scratch") is True
         assert b.ensure_schema("scratch") is False
     assert caplog.text.count("created scratch schema") == 1
+
+
+# ---- writes the first word doesn't show (found in the 0.1.39 pre-release run) --------------
+
+
+@pytest.mark.parametrize("sql", [
+    "WITH c AS (SELECT 1 AS id) INSERT INTO main.sales.orders SELECT * FROM c",
+    "with c as (select 1 as id)\nmerge into main.sales.orders t using c on t.id = c.id when matched then delete",
+    "FROM main.sales.payments INSERT INTO main.sales.orders SELECT *",
+    "/* hi */ WITH c AS (SELECT 1) INSERT OVERWRITE TABLE main.sales.orders SELECT * FROM c",
+])
+def test_a_write_behind_a_cte_or_from_is_denied(dbx, sql):
+    d = decide(dbx, Catalog(), sql)
+    assert d.kind == "deny" and "main.sales.orders" in d.reason and "Put the write first" in d.reason
+
+
+def test_a_bracketed_write_asks():
+    cfg = Config.from_dict({"sandbox_schema": "main.sandbox"})
+    assert decide(cfg, Catalog(), "(INSERT INTO main.sales.orders SELECT 1)").kind == "ask"
+
+
+def test_a_cte_write_to_the_sandbox_is_left_alone(dbx):
+    sql = "WITH c AS (SELECT 1 AS id) INSERT INTO main.sandbox.scratch SELECT * FROM c"
+    assert decide(dbx, Catalog(), sql).kind is None
+
+
+@pytest.mark.parametrize("sql", [
+    "WITH c AS (SELECT * FROM main.sales.orders) SELECT * FROM c",
+    "WITH c AS (SELECT 'UPDATE' AS action, 'DELETE' AS other) SELECT * FROM c",
+    "FROM main.sales.orders SELECT status",
+])
+def test_reads_with_a_cte_are_left_alone(dbx, sql):
+    assert decide(dbx, Catalog(), sql).kind is None
+
+
+@pytest.mark.parametrize("sql,word", [
+    ("EXECUTE IMMEDIATE 'DELETE FROM main.sales.orders'", "EXECUTE IMMEDIATE"),
+    ("CALL main.ops.cleanup_orders()", "CALL"),
+    ("COPY INTO main.sales.orders FROM '/Volumes/x/y' FILEFORMAT = CSV", "COPY INTO"),
+])
+def test_writes_that_cant_be_previewed_ask(dbx, sql, word):
+    d = decide(dbx, Catalog(), sql)
+    assert d.kind == "ask" and word in d.reason
+
+
+def test_a_cte_write_in_a_shell_command_is_denied(dbx):
+    cmd = ("databricks api post /api/2.0/sql/statements --json '{\"statement\": "
+           "\"WITH c AS (SELECT 1 AS id) INSERT INTO main.sales.orders SELECT * FROM c\", \"warehouse_id\": \"w\"}'")
+    d = H.decide({"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": "/tmp"},
+                 load_config=lambda cwd: dbx, make_backend=lambda c: Catalog(), time_limit_s=10)
+    assert d.kind == "deny" and "Put the write first" in d.reason

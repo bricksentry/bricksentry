@@ -31,6 +31,9 @@ DROP, TRUNCATE, ALTER, GRANT, REVOKE,            ask (these can't be previewed)
 VACUUM, RESTORE
 SQL it can't read, or several statements        ask
 A write in a shell command it can't take apart  ask
+A write behind a CTE, FROM clause or brackets   deny: put the write first, then preview
+(WITH ... INSERT INTO t, FROM s INSERT INTO t)
+EXECUTE IMMEDIATE, CALL, COPY INTO              ask (these can't be previewed)
 Its own error, or the table version can't be     ask
 read
 An edit of the ledger file                      deny
@@ -82,14 +85,20 @@ _RUNNER = re.compile(r"\b(databricks|dbsqlcli|dbsql)\b", re.I)
 _SQL_WRITE_ANYWHERE = re.compile(
     r"\b(INSERT\s+(INTO|OVERWRITE)|MERGE\s+INTO|UPDATE\s+[`\"\w.\-]+\s+SET|DELETE\s+FROM|"
     r"CREATE\s+OR\s+REPLACE\s+TABLE|REPLACE\s+TABLE|DROP\s+TABLE|TRUNCATE\s+TABLE|ALTER\s+TABLE|"
-    r"RESTORE\s+TABLE|VACUUM|GRANT|REVOKE)\b",
+    r"RESTORE\s+TABLE|VACUUM|GRANT|REVOKE|COPY\s+INTO|EXECUTE\s+IMMEDIATE)\b",
     re.I,
 )
 _SQL_START = re.compile(
     r"^\s*(SELECT|WITH|INSERT|MERGE|UPDATE|DELETE|CREATE|REPLACE|DROP|TRUNCATE|ALTER|GRANT|REVOKE|"
-    r"VACUUM|RESTORE|DESCRIBE|SHOW|OPTIMIZE|EXPLAIN|USE|SET|COPY)\b",
+    r"VACUUM|RESTORE|DESCRIBE|SHOW|OPTIMIZE|EXPLAIN|USE|SET|COPY|FROM|EXECUTE|CALL)\b|^\s*\(",
     re.I,
 )
+# Statements that can hide a write from a check of their first word: a CTE or a FROM clause in
+# front of the write, or brackets around it. Their target is found with the SQL parser.
+_INDIRECT = re.compile(r"^\s*(\(|WITH\b|FROM\b)", re.I)
+_WRITE_WORD = re.compile(r"\b(INSERT|MERGE|UPDATE|DELETE|REPLACE)\b", re.I)
+# Statements that write in ways a preview can't reproduce.
+_UNPREVIEWABLE = re.compile(r"^\s*(EXECUTE\s+IMMEDIATE|CALL|COPY\s+INTO)\b", re.I)
 _DESTRUCTIVE = re.compile(r"^\s*(DROP|TRUNCATE|ALTER|GRANT|REVOKE|VACUUM|RESTORE)\b", re.I)
 _SQL_FLAGS = {"-e", "--execute", "-q", "--query", "--sql", "--statement"}
 _OWN_TOOL = re.compile(r"(?i)^mcp__(plugin_bricksentry_)?bricksentry__")
@@ -262,6 +271,24 @@ def _setting(cfg, key: str, default):
     return default if v is None else v
 
 
+def _parsed_write_target(sql: str, dialect: str) -> tuple[bool, str | None]:
+    """(whether the statement writes, the table it writes to) by the SQL parser."""
+    try:
+        import sqlglot
+        from sqlglot import exp
+
+        root = sqlglot.parse_one(sql.strip().rstrip(";"), read=dialect)
+    except Exception:
+        return True, None  # can't tell: treat as a write whose target is unknown
+    node = root.find(exp.Insert, exp.Merge, exp.Update, exp.Delete)
+    if node is None:
+        return False, None
+    table = node.this if isinstance(node.this, exp.Table) else (node.this.find(exp.Table) if node.this else None)
+    if not isinstance(table, exp.Table) or not table.name:
+        return True, None
+    return True, ".".join(p.name for p in table.parts)
+
+
 def _dialect(cfg) -> str:
     return "duckdb" if str((cfg.backend or {}).get("type", "")).lower() == "duckdb" else "databricks"
 
@@ -283,11 +310,29 @@ def decide_statement(sql: str, ctx: Context) -> Decision:
     if d:
         hint = SAFE_ALTERNATIVES.get(d.group(1).upper(), "")
         return _ask(f"{d.group(1).upper()} can't be previewed, so a person should confirm it. {hint}".strip())
+    sandbox = ledger.norm_table(cfg.sandbox_schema or "")
+    u = _UNPREVIEWABLE.match(head)
+    if u:
+        kind = " ".join(u.group(1).upper().split())
+        return _ask(f"{kind} runs or loads SQL that can't be previewed, so a person should confirm it.")
     m = _WRITE_RE.match(statement_head(sql))
     if not m:
+        if _INDIRECT.match(head) and _WRITE_WORD.search(" ".join(masked)):
+            found, target = _parsed_write_target(sql, _dialect(cfg))
+            if not found:
+                return NOTHING  # a read that only mentions the words
+            if target is None:
+                return _ask("this statement seems to write, but its target couldn't be read, so it can't be "
+                            "matched to a preview.")
+            target = ledger.norm_table(target)
+            if sandbox and target.startswith(sandbox + "."):
+                return NOTHING
+            return _deny(f"this writes to {target} with a CTE, FROM clause or brackets in front of the write, "
+                         "which bricksentry can't preview. Put the write first (for example "
+                         f"INSERT INTO {target} WITH c AS (...) SELECT ... FROM c), preview that statement, then "
+                         "run it unchanged.")
         return NOTHING  # a read, or a statement that creates a new table
     target = ledger.norm_table(m.group("target"))
-    sandbox = ledger.norm_table(cfg.sandbox_schema or "")
     if sandbox and target.startswith(sandbox + "."):
         return NOTHING
     fp = ledger.fingerprint(sql, target, _dialect(cfg))

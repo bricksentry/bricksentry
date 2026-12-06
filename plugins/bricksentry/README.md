@@ -89,6 +89,8 @@ hook:
 
 Each preview is noted in `~/.bricksentry/previews.jsonl` (table names, versions, verdicts and counts, the Delta id and version of every table the statement reads, hashes of the views and functions in between, and on Databricks the workspace and user it ran as; never table values); the hook denies any attempt to edit that file.
 
+**What the ledger is, and isn't:** it guards against an agent skipping the check, not against the person whose computer it is. The hook denies edits through Claude Code's file tools and shell commands that name the file, but anyone (or any program) running as you outside Claude Code can edit it, and an edited verdict would be trusted. Keep it in your home folder with its default permissions (0600), and use the permissions setup in the main README when you need a guarantee.
+
 **What version checks can't do:** they shrink the gap between the preview and the write to the moment between the hook's check and the write itself. A table can still change in that moment; nothing makes the check and the write one transaction. Writers that commit to the same tables all the time (streaming jobs, frequent MERGEs) make a preview go stale quickly, and the hook will ask you to preview again.
 
 **What it can't see:** SQL run from a Python file or notebook (`spark.sql`), or through a tool it doesn't recognise. For a guarantee, also give the agent's Databricks identity no write access to production tables, as the main README describes under "Agents can't write to production".
