@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.1.39 (unreleased)
+## 0.1.39 (2026-12-06)
 
-From an enterprise-scenario test of 0.1.38 by an AI agent (Genie Code) on Databricks Free Edition (see VALIDATION.md). Six of seven scenarios passed; this release fixes the gap the seventh found.
+From an enterprise-scenario test of 0.1.38 by an AI agent (Genie Code) on Databricks Free Edition, and a second round on this release before it shipped (see VALIDATION.md). It closes two ways an approval could be wrong: a source table changing after the preview, and a write hidden behind a CTE.
 
 - **A write is approved only while the tables it reads are unchanged.** The Claude Code hook already denied a write when its target changed after the preview. It didn't notice when a table the statement *reads* changed: a MERGE previewed against one version of its `USING` table could run against another and do something the preview never showed. Each preview now records every source with a real SQL parser: MERGE `USING`, joins and subqueries, CTEs (resolved to the tables they read), any number of tables, and, followed recursively, the tables inside views and SQL functions. For each table it records the Delta table id and version; for each view or function, a hash of its definition. The hook checks them again before the write:
   - all unchanged: the write goes ahead as before, and the context says how many sources were checked;
