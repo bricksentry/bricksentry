@@ -34,6 +34,12 @@ Please share what you see, especially from other clouds, classic compute and big
 - Workspace specifics (warehouse IDs, job IDs, users, internal table names) are left out on purpose.
 - **Reproduce it yourself:** [`scripts/verify_databricks.py`](scripts/verify_databricks.py) runs six of these checks on your own workspace (duplicate keys from a MERGE, the same MERGE done right, money moved between rows, a control change, and expected row counts that don't match and do), then confirms the table it previewed against wasn't changed. It works in one scratch schema it creates and drops, prints no hosts, IDs or emails, and exits 0 when everything passes. Genie Code wrote it and ran it in the 0.1.38 enterprise round (6 of 6 and the production check, about 3 minutes); it's in the repository as it ran, apart from the notebook's `%python` line. Results from other workspaces and clouds are welcome as GitHub issues.
 
+## Outside test at 5 billion rows: the first finding (December 8, 2026)
+
+Phani's next round is a healthcare claims pipeline with 5,000,000,000 bronze rows (4,871,129,621 after cleansing), built on his Premium workspace with Genie Code. The data built fine. The first bricksentry preview against it stopped with "Query timed out after running for 600s": the full comparison ran on a 2X-Small warehouse and passed the default 600-second limit for a running query. Nothing was written: the preview clone was dropped and the real table untouched.
+
+The limit is a setting (`timeout_s` under `backend:`, documented in the README), but the error didn't say so; his assistant found it by reading the source. **Fixed in 0.1.41:** the message now says nothing was decided and suggests a larger SQL warehouse, a higher `timeout_s`, or `sample_pct`. The previews are being rerun with `timeout_s: 3600` on a Small warehouse; results will be added here.
+
 ## Outside test on a 3-billion-row table: Phani's retail orders (December 8, 2026)
 
 Phani wrote up a second round on his Premium workspace (AWS, a SQL warehouse plus a serverless Python notebook), using the `diff` API directly with `order_id` as the key. Ten cases: two on a 3,000,000,000-row synthetic retail orders table (3,000,000,000 unique keys) against a shallow clone, and eight full comparisons on a controlled 1,000-row table. From his report:

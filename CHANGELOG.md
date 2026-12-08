@@ -2,9 +2,9 @@
 
 ## 0.1.41 (2026-12-08)
 
-From an outside 5-billion-row test on Databricks Premium (still running; see VALIDATION.md for the 2- and 3-billion-row rounds). A message change only; no behavior changed.
+Found by Phani, a beta tester, in his 5-billion-row test on Databricks Premium (see VALIDATION.md). A message change only; no behavior changed.
 
-- **A query that runs past `timeout_s` now says how to get past it.** On an outside 5-billion-row test, the diff ran on a 2X-Small warehouse and stopped at the 600-second default with only "Query timed out after running for 600s". The message now says nothing was decided and suggests a larger SQL warehouse, a higher `timeout_s` under `backend:` (or in the backend dict from Python), or `sample_pct`. Nothing else changed: the clone was already dropped on a timeout.
+- **A query that runs past `timeout_s` now says how to get past it.** In Phani's 5-billion-row test, the diff ran on a 2X-Small warehouse and stopped at the 600-second default with only "Query timed out after running for 600s". The message now says nothing was decided and suggests a larger SQL warehouse, a higher `timeout_s` under `backend:` (or in the backend dict from Python), or `sample_pct`. Nothing else changed: the clone was already dropped on a timeout.
 
 ## 0.1.40 (2026-12-08)
 
