@@ -312,6 +312,8 @@ class Bricksentry:
 
         if sources.same_snapshot(before, after):
             return before
+        if after.get("complete") and sources.only_maintenance(self.backend, before, after):
+            return after  # e.g. auto-compaction on a source mid-preview: same rows, newer version
         return {"complete": False, "reason": "a source changed while the preview ran", "objects": before["objects"]}
 
     def _record_preview(self, sql: str, target: str, diff: TableDiff, assessment: Assessment,

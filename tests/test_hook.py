@@ -294,3 +294,28 @@ def test_deny_mentions_an_old_server():
     d = decide(ev(MCP_SQL, statement="UPDATE sales.orders SET status = 'x'"), load_config=lambda c: cfg,
                make_backend=lambda c: B())
     assert d.kind == "deny" and "older than this hook" in d.reason
+
+
+class Compacted(Versions):
+    """The target got commits since the preview; ``ops`` says which."""
+
+    def __init__(self, v, ops):
+        super().__init__(v)
+        self.ops = ops
+
+    def data_unchanged_between(self, t, a, b):
+        from bricksentry.backends.base import Backend
+
+        return Backend.data_unchanged_between(self, t, a, b)
+
+    def history(self, t, limit=50):
+        return [{"version": v, "operation": op} for v, op in sorted(self.ops.items(), reverse=True)]
+
+
+def test_target_only_compacted_since_preview_is_allowed(run):
+    add("UPDATE sales.orders SET status = 'x'", base_version=7)
+    e = ev(MCP_SQL, statement="UPDATE sales.orders SET status = 'x'")
+    d = run(e, be=Compacted(9, {7: "UPDATE", 8: "OPTIMIZE", 9: "VACUUM END"}))
+    assert d.kind == "context" and "maintenance commits" in d.reason and "7 -> 9" in d.reason
+    d = run(e, be=Compacted(9, {7: "UPDATE", 8: "OPTIMIZE", 9: "MERGE"}))
+    assert d.kind == "deny" and "7 -> 9" in d.reason

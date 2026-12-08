@@ -110,6 +110,13 @@ def _finish(backend, d, base, candidate, keys, pins, *, table, sample_pct, segme
     return full_d
 
 
+def _maintenance_only(backend: Backend, table: str, v_from: int, v_to: int) -> bool:
+    try:
+        return bool(backend.data_unchanged_between(table, v_from, v_to))
+    except Exception:
+        return False
+
+
 def _note_moves(backend: Backend, d: TableDiff, base: str, candidate: str, seen: dict, pins: dict) -> None:
     """After the diff: did either table get a new version while it ran? The numbers are
     still right for the pinned versions; a moved candidate means the result may no longer
@@ -121,6 +128,12 @@ def _note_moves(backend: Backend, d: TableDiff, base: str, candidate: str, seen:
         if role == "base" and pins.get(tbl) is not None:
             continue  # a pinned base can move freely: every query read its pinned version
         now = backend.current_version(tbl)
+        if now is not None and now != v and _maintenance_only(backend, tbl, v, now):
+            d.notes.append(
+                f"The {role} table {tbl} got maintenance commits (such as OPTIMIZE or auto-compaction) while it "
+                f"was being checked (version {v} -> {now}); they don't change any rows, so the results stand."
+            )
+            continue
         if now is not None and now != v:
             d.moved_during_check.append(role)
             if pins.get(tbl) is not None:

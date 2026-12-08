@@ -174,6 +174,26 @@ def same_snapshot(a: dict[str, Any], b: dict[str, Any]) -> bool:
     return a.get("objects") == b.get("objects")
 
 
+def only_maintenance(backend: Any, a: dict[str, Any], b: dict[str, Any]) -> bool:
+    """True when two snapshots differ only in tables that got maintenance commits (OPTIMIZE,
+    auto-compaction, VACUUM) in between: same tables, same ids, rows unchanged."""
+    oa, ob = a.get("objects") or {}, b.get("objects") or {}
+    if set(oa) != set(ob):
+        return False
+    for name, ra in oa.items():
+        rb = ob[name]
+        if ra == rb:
+            continue
+        if ra.get("kind") != "table" or rb.get("kind") != "table" or ra.get("id") != rb.get("id"):
+            return False
+        try:
+            if not backend.data_unchanged_between(name, ra.get("version"), rb.get("version")):
+                return False
+        except Exception:
+            return False
+    return True
+
+
 def check(backend: Any, recorded: dict[str, Any], call) -> tuple[str, str] | None:
     """Compare a recorded snapshot with the sources now. ``backend`` is a callable returning
     the backend (made only when needed); ``call(fn)`` runs a backend call with a time limit
@@ -201,8 +221,11 @@ def check(backend: Any, recorded: dict[str, Any], call) -> tuple[str, str] | Non
                 return "deny", (f"source table {name} was dropped and recreated since the preview (new table id). "
                                 "Preview the statement again before running it.")
             if now["version"] != rec.get("version"):
-                return "deny", (f"source table {name} changed since the preview (version {rec.get('version')} -> "
-                                f"{now['version']}). Preview the statement again before running it.")
+                was, is_now = rec.get("version"), now["version"]
+                ok3, same = call(lambda n=name, a=was, b=is_now: backend().data_unchanged_between(n, a, b))
+                if not (ok3 and same is True):
+                    return "deny", (f"source table {name} changed since the preview (version {rec.get('version')} "
+                                    f"-> {now['version']}). Preview the statement again before running it.")
         elif kind == "view":
             ok, views = call(lambda n=name: backend().view_definitions([n]))
             if not ok or views is None:

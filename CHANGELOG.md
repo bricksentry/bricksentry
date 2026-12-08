@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.40 (2026-12-08)
+
+From a 1-billion-row test on a Databricks Premium workspace (see VALIDATION.md). Maintenance that rewrites files but no rows no longer counts as a change.
+
+- **An auto-compacted preview clone no longer makes the check ask a person.** On an 11.6 GB table, a 1% `UPDATE` touched files across the whole table, and Databricks auto-compacted bricksentry's preview clone about two seconds later (an `OPTIMIZE` commit with `"auto": "true"`). When that commit landed while the diff ran, the clone's version moved and the verdict became `needs_human` through `changed-during-check`, though the counts were exact. A clone or table whose only new commits are `OPTIMIZE` or `VACUUM` is now treated as unchanged, with a note saying so. Preview clones are also created with `delta.autoOptimize.autoCompact = false`, but serverless compacted them anyway in testing, so the history check is what fixes this; the property only helps where a workspace honours it.
+- **The hook no longer denies a write because the table was only compacted.** Between a preview and the write (up to 30 minutes), `OPTIMIZE`, auto-compaction or predictive optimization can add commits to a production table without changing a row. The hook denied those writes as "changed since the preview". Now, when every commit since the preview is `OPTIMIZE`, `VACUUM START` or `VACUUM END`, the write is allowed and the context says so. Any other commit, a gap in the history, more than 20 commits, or a history it can't read still denies. The same applies to the tables a statement reads, and to the snapshot of them taken around the preview; a recreated table (new table id) is still denied.
+
 ## 0.1.39 (2026-12-06)
 
 From an enterprise-scenario test of 0.1.38 by an AI agent (Genie Code) on Databricks Free Edition, and a second round on this release before it shipped (see VALIDATION.md). It closes two ways an approval could be wrong: a source table changing after the preview, and a write hidden behind a CTE.

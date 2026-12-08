@@ -34,6 +34,22 @@ Please share what you see, especially from other clouds, classic compute and big
 - Workspace specifics (warehouse IDs, job IDs, users, internal table names) are left out on purpose.
 - **Reproduce it yourself:** [`scripts/verify_databricks.py`](scripts/verify_databricks.py) runs six of these checks on your own workspace (duplicate keys from a MERGE, the same MERGE done right, money moved between rows, a control change, and expected row counts that don't match and do), then confirms the table it previewed against wasn't changed. It works in one scratch schema it creates and drops, prints no hosts, IDs or emails, and exits 0 when everything passes. Genie Code wrote it and ran it in the 0.1.38 enterprise round (6 of 6 and the production check, about 3 minutes); it's in the repository as it ran, apart from the notebook's `%python` line. Results from other workspaces and clouds are welcome as GitHub issues.
 
+## The auto-compaction fix on the 0.1.40 branch (December 8, 2026)
+
+The finding below, fixed and checked on the same Premium workspace, installed from the branch commit, with a new 1-billion-row realistic table (10.8 GB written):
+
+| Check | Result |
+|---|---|
+| `UPDATE` of 1%, run 1 | 108 s, exact (10,000,000), **`pass`**, with a note that the clone got a maintenance commit while it was checked (version 1 -> 2) |
+| `UPDATE` of 1%, run 2 | 97 s, exact, `pass` (the compaction landed before the clone was pinned) |
+| `UPDATE` of 1% with `sample_pct: 10` | 54 s, 1,000,821 in the sample, `pass`, same note |
+| The three clones | each: `CLONE` (v0), `UPDATE` (v1), `OPTIMIZE` (v2), and `delta.autoOptimize.autoCompact = false` set. **Serverless compacted them anyway**, so the history check, not the property, is what fixes the verdict |
+| Hook: a one-row `UPDATE` previewed (`pass`), nothing since | allowed |
+| Hook: same, after `OPTIMIZE` and `VACUUM` on the production table | allowed; the context says the table "only had maintenance commits since (version 0 -> 2)". `OPTIMIZE` made no commit (the table was already compact); `VACUUM START` and `VACUUM END` did |
+| Hook: same, after a one-row `INSERT` | **denied**: "changed since the preview (version 0 -> 3)" |
+
+The schemas were dropped at the end.
+
 ## The Marketplace tester kit and 1 billion rows on 0.1.39 (December 8, 2026)
 
 The released 0.1.39 from PyPI, by the maintainer with Claude driving the notebooks. Two workspaces this time: the Free Edition one above, and a Premium workspace with a Small serverless SQL warehouse.
