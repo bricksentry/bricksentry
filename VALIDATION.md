@@ -36,7 +36,7 @@ Please share what you see, especially from other clouds, classic compute and big
 
 ## Outside test at 2 billion rows: Phani's banking pipeline (December 8, 2026)
 
-On the same day, in the same Premium workspace on AWS (serverless SQL warehouse), Phani had his AI assistant (Databricks Genie) run bricksentry 0.1.40 from PyPI against his own synthetic banking medallion pipeline, following the tester kit's pattern. The target was the silver transactions table: **1,976,103,683 rows** (cleansed from 2,000,000,000 bronze rows; gold reconciled to the cent before the test). Reported results:
+On the same day, in the same Premium workspace on AWS (serverless SQL warehouse), Phani ran bricksentry 0.1.40 from PyPI with Genie Code, Databricks' coding assistant, against his own synthetic banking medallion pipeline, following the tester kit's pattern. The target was the silver transactions table: **1,976,103,683 rows** (cleansed from 2,000,000,000 bronze rows; gold reconciled to the cent before the test). Reported results:
 
 | Preview | Time | Result | Verdict |
 |---|---|---|---|
@@ -45,7 +45,7 @@ On the same day, in the same Premium workspace on AWS (serverless SQL warehouse)
 
 The MERGE preview also reported the downstream impact from Unity Catalog lineage (5 gold tables, 2 notebooks, 1 job; `amount` feeds 11 downstream columns) and a `RESTORE TABLE … TO VERSION AS OF 3` rollback statement. Afterwards the real table still had 1,976,103,683 rows and none of the corrected amounts; the scratch schemas were dropped.
 
-This is the first bricksentry run at this scale outside the maintainer's workspaces, on a table built by someone else. The figures are as reported by the tester's assistant; the raw output isn't reproduced here.
+This is the first bricksentry run at this scale outside the maintainer's workspaces, on a table built by someone else. Phani ran it from start to finish with Genie Code, and the maintainer confirmed with him that it was fully tested. The method is in his notebook: `transaction_id` as the key, `amount` as the measure, a Small serverless warehouse, and a separate sandbox schema. The figures above come from the run's summary; the raw output isn't reproduced here.
 
 ## First outside reproduction: the tester kit on Phani's Premium workspace (December 8, 2026)
 
