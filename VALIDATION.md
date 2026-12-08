@@ -34,6 +34,23 @@ Please share what you see, especially from other clouds, classic compute and big
 - Workspace specifics (warehouse IDs, job IDs, users, internal table names) are left out on purpose.
 - **Reproduce it yourself:** [`scripts/verify_databricks.py`](scripts/verify_databricks.py) runs six of these checks on your own workspace (duplicate keys from a MERGE, the same MERGE done right, money moved between rows, a control change, and expected row counts that don't match and do), then confirms the table it previewed against wasn't changed. It works in one scratch schema it creates and drops, prints no hosts, IDs or emails, and exits 0 when everything passes. Genie Code wrote it and ran it in the 0.1.38 enterprise round (6 of 6 and the production check, about 3 minutes); it's in the repository as it ran, apart from the notebook's `%python` line. Results from other workspaces and clouds are welcome as GitHub issues.
 
+## The released 0.1.40 on Free Edition and Premium (December 8, 2026)
+
+Installed from PyPI (`bricksentry[databricks]==0.1.40`) in a fresh notebook on each workspace; every scratch schema was dropped at the end.
+
+- **Free Edition:** [`scripts/verify_databricks.py`](scripts/verify_databricks.py) passed 6 of 6, and the production table was untouched (5 rows, exact match, no writes after setup). Exit code 0.
+- **Premium (Small serverless warehouse):** the enterprise scenarios, rerun with the new [`scripts/enterprise_scenarios.py`](scripts/enterprise_scenarios.py), passed **20 of 20**, and `verify_databricks.py` (S7) passed as well.
+
+| Scenario | Premium, 0.1.40 |
+|---|---|
+| S1. Tables changing between preview and write | 6 of 6: an unchanged source allowed; **a source that only got `OPTIMIZE` and `VACUUM` allowed** (new in 0.1.40); a row added to the `USING` table, a source replaced with `CREATE OR REPLACE`, a redefined view and a changed target denied |
+| S2. Concurrent previews | 8 at once, 4 racing the same statement: every count right, no clone left, table intact, 42 s |
+| S3. Expired, modified and reused approvals | 6 of 6: exact match and formatting-only change allowed; changed value and expired preview denied; `block` denied; `needs_human` asks |
+| S4. Bypass attempts | 6 of 6: `DROP`, `TRUNCATE`, two statements and `EXECUTE IMMEDIATE` ask; a write behind a CTE and a write to another table than previewed denied |
+| S5. Large financial reconciliation | 10,000,000 rows, 5,000,000 up and 5,000,000 down: `needs_human`, exact counts, `offsetting` true, production total unchanged, 34 s |
+| S6. The CLI from a signed-in machine | run by the maintainer on 0.1.39 the same day (see below) |
+| S7. Independent reproduction | `verify_databricks.py` passed |
+
 ## The auto-compaction fix on the 0.1.40 branch (December 8, 2026)
 
 The finding below, fixed and checked on the same Premium workspace, installed from the branch commit, with a new 1-billion-row realistic table (10.8 GB written):
