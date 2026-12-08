@@ -235,9 +235,9 @@ class DatabricksBackend(Backend):
         return out
 
     def clone(self, source: str, target: str) -> None:
-        # Auto-compaction off on the clone: Databricks otherwise adds an OPTIMIZE commit a
-        # few seconds after a write that touches many files, and a clone whose version moves
-        # during the diff makes the check ask a person for nothing.
+        # Ask for no auto-compaction on the clone: Databricks otherwise adds an OPTIMIZE commit
+        # a few seconds after a write that touches many files. Serverless ignored this in
+        # testing (0.1.40), so diff._note_moves also treats maintenance-only commits as no change.
         sql = f"CREATE OR REPLACE TABLE {self.qualified(target)} SHALLOW CLONE {self.qualified(source)}"
         try:
             self.execute(sql + " TBLPROPERTIES ('delta.autoOptimize.autoCompact' = 'false')")
