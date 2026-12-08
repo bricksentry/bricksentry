@@ -51,6 +51,8 @@ Installed from PyPI (`bricksentry[databricks]==0.1.40`) in a fresh notebook on e
 | S6. The CLI from a signed-in machine | run by the maintainer on 0.1.39 the same day (see below) |
 | S7. Independent reproduction | `verify_databricks.py` passed |
 
+- **The plugin on the maintainer's Mac, against Premium, on 0.1.40:** the MCP server's `preview_write` and the PreToolUse hook were exercised from Claude Code and from Codex. Reported by the maintainer: everything behaved as expected (a previewed write allowed, an unpreviewed write denied, a risky delete stopped). The transcripts aren't reproduced here.
+
 ## The auto-compaction fix on the 0.1.40 branch (December 8, 2026)
 
 The finding below, fixed and checked on the same Premium workspace, installed from the branch commit, with a new 1-billion-row realistic table (10.8 GB written):
