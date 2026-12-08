@@ -1,7 +1,7 @@
 # Validation
 
 What bricksentry has been tested against on real Databricks, release by release, with the numbers. It includes the
-results that weren't perfect and every bug the live tests found. The unit tests (390+, run on every push) use DuckDB
+results that weren't perfect and every bug the live tests found. The unit tests (530+, run on every push) use DuckDB
 and a mocked Databricks SDK; this page is about the live runs.
 
 **Run it yourself.** The [validation notebook](examples/databricks/bricksentry_validation.py) runs the same risky
@@ -469,10 +469,10 @@ The full list of changes is in [CHANGELOG.md](CHANGELOG.md).
 
 ## What hasn't been validated live yet
 
-- Other clouds (AWS, Azure, GCP workspaces beyond Free Edition), classic compute, and workspaces with restricted
-  system-table access.
-- Tables above 1 billion rows, and wide real-world tables at that size (the scale runs above used narrow synthetic
-  tables). See "What a check costs" in the README; for big tables use `sample_pct`.
+- Azure and GCP workspaces (AWS is covered: Premium, by the maintainer and an outside tester), classic compute,
+  and workspaces with restricted system-table access.
+- Tables above 2 billion rows, and very wide real-world tables at that size (the largest run so far is the outside
+  tester's 1.98-billion-row banking table). See "What a check costs" in the README; for big tables use `sample_pct`.
 - A full `databricks bundle deploy` of the job template in a fresh workspace, and the container image outside CI.
 
 If you can run the notebook in one of these setups, a [validation report](https://github.com/bricksentry/bricksentry/issues/new?template=validation_report.yml)
