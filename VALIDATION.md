@@ -34,6 +34,19 @@ Please share what you see, especially from other clouds, classic compute and big
 - Workspace specifics (warehouse IDs, job IDs, users, internal table names) are left out on purpose.
 - **Reproduce it yourself:** [`scripts/verify_databricks.py`](scripts/verify_databricks.py) runs six of these checks on your own workspace (duplicate keys from a MERGE, the same MERGE done right, money moved between rows, a control change, and expected row counts that don't match and do), then confirms the table it previewed against wasn't changed. It works in one scratch schema it creates and drops, prints no hosts, IDs or emails, and exits 0 when everything passes. Genie Code wrote it and ran it in the 0.1.38 enterprise round (6 of 6 and the production check, about 3 minutes); it's in the repository as it ran, apart from the notebook's `%python` line. Results from other workspaces and clouds are welcome as GitHub issues.
 
+## Outside test at 2 billion rows: Phani's banking pipeline (December 8, 2026)
+
+On the same day, in the same Premium workspace on AWS (serverless SQL warehouse), Phani had his AI assistant (Databricks Genie) run bricksentry 0.1.40 from PyPI against his own synthetic banking medallion pipeline, following the tester kit's pattern. The target was the silver transactions table: **1,976,103,683 rows** (cleansed from 2,000,000,000 bronze rows; gold reconciled to the cent before the test). Reported results:
+
+| Preview | Time | Result | Verdict |
+|---|---|---|---|
+| `MERGE` of a late-arrivals batch: 2,000 amount corrections and 100 new transactions | ~470 s | Expected 100 added / 2,000 changed / 0 removed, matched exactly; only `amount` changed (all 2,000 up, +574,031.04 in total); 1,976,101,683 rows unchanged; no duplicate or null keys | `pass` (risk tier low, `safe_to_ship` true) |
+| `UPDATE` of the same 2,000 rows with `expect={"changed": 1}` | ~397 s | 2,000 changed; `unexpected-row-count` fired ("expected 1, got 2,000") | `needs_human` (risk tier high, `safe_to_ship` false) |
+
+The MERGE preview also reported the downstream impact from Unity Catalog lineage (5 gold tables, 2 notebooks, 1 job; `amount` feeds 11 downstream columns) and a `RESTORE TABLE … TO VERSION AS OF 3` rollback statement. Afterwards the real table still had 1,976,103,683 rows and none of the corrected amounts; the scratch schemas were dropped.
+
+This is the first bricksentry run at this scale outside the maintainer's workspaces, on a table built by someone else. The figures are as reported by the tester's assistant; the raw output isn't reproduced here.
+
 ## First outside reproduction: the tester kit on Phani's Premium workspace (December 8, 2026)
 
 Phani, a beta tester in Bengaluru, ran the tester kit notebook ([`examples/marketplace-kit/bricksentry_tester_kit.py`](examples/marketplace-kit/bricksentry_tester_kit.py)) in his own Databricks Premium workspace on AWS: the listing received through the private Marketplace exchange, bricksentry 0.1.40 installed from PyPI by the notebook, nothing changed in the notebook and no settings (it found the kit catalog, installed under its default name, by itself). His Results cell, word for word:
