@@ -34,9 +34,9 @@ Please share what you see, especially from other clouds, classic compute and big
 - Workspace specifics (warehouse IDs, job IDs, users, internal table names) are left out on purpose.
 - **Reproduce it yourself:** [`scripts/verify_databricks.py`](scripts/verify_databricks.py) runs six of these checks on your own workspace (duplicate keys from a MERGE, the same MERGE done right, money moved between rows, a control change, and expected row counts that don't match and do), then confirms the table it previewed against wasn't changed. It works in one scratch schema it creates and drops, prints no hosts, IDs or emails, and exits 0 when everything passes. Genie Code wrote it and ran it in the 0.1.38 enterprise round (6 of 6 and the production check, about 3 minutes); it's in the repository as it ran, apart from the notebook's `%python` line. Results from other workspaces and clouds are welcome as GitHub issues.
 
-## First outside reproduction: the tester kit on another team's Premium workspace (December 8, 2026)
+## First outside reproduction: the tester kit on Phani's Premium workspace (December 8, 2026)
 
-An outside beta tester ran the tester kit notebook ([`examples/marketplace-kit/bricksentry_tester_kit.py`](examples/marketplace-kit/bricksentry_tester_kit.py)) in their own Databricks Premium workspace: the listing received through the private Marketplace exchange, bricksentry 0.1.40 installed from PyPI by the notebook, nothing changed in the notebook and no settings (it found the kit catalog, installed under its default name, by itself). Their Results cell, word for word:
+Phani, a beta tester in Bengaluru, ran the tester kit notebook ([`examples/marketplace-kit/bricksentry_tester_kit.py`](examples/marketplace-kit/bricksentry_tester_kit.py)) in his own Databricks Premium workspace on AWS: the listing received through the private Marketplace exchange, bricksentry 0.1.40 installed from PyPI by the notebook, nothing changed in the notebook and no settings (it found the kit catalog, installed under its default name, by itself). His Results cell, word for word:
 
 ```
 bricksentry 0.1.40
@@ -54,8 +54,8 @@ OVERALL: ALL PASS
 The cleanup cell then dropped both schemas it created. The same numbers as the maintainer's run on Free Edition the same morning.
 
 Two lessons from getting there, both now in the tester guide:
-- The tester's AI assistant (Databricks Genie) first tried the laptop CLI path, asked for a personal access token, and fell back to its own SQL dry-run, so bricksentry didn't run at all. Hence the notebook: inside Databricks the Python API signs in by itself.
-- Asked to fetch and run the notebook and scripts from GitHub, the assistant refused: running unreviewed third-party code with workspace access is something an agent should decline. The tester imported the notebook and clicked Run all themselves. That's the route the guide now gives.
+- His AI assistant (Databricks Genie) first tried the laptop CLI path, asked for a personal access token, and fell back to its own SQL dry-run, so bricksentry didn't run at all. Hence the notebook: inside Databricks the Python API signs in by itself.
+- Asked to fetch and run the notebook and scripts from GitHub, the assistant refused: running unreviewed third-party code with workspace access is something an agent should decline. Phani imported the notebook and clicked Run all himself. That's the route the guide now gives.
 
 ## The released 0.1.40 on Free Edition and Premium (December 8, 2026)
 
