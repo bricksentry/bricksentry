@@ -1,6 +1,6 @@
 {
   "name": "bricksentry",
-  "version": "0.1.40",
+  "version": "0.1.41",
   "description": "Check every write to a Databricks table before it runs: preview on a clone, diff the data, Unity Catalog blast radius and a policy verdict. Adds the bricksentry MCP server and the bricksentry-safe-write skill.",
   "author": {
     "name": "bricksentry",
