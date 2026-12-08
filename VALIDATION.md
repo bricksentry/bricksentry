@@ -34,11 +34,23 @@ Please share what you see, especially from other clouds, classic compute and big
 - Workspace specifics (warehouse IDs, job IDs, users, internal table names) are left out on purpose.
 - **Reproduce it yourself:** [`scripts/verify_databricks.py`](scripts/verify_databricks.py) runs six of these checks on your own workspace (duplicate keys from a MERGE, the same MERGE done right, money moved between rows, a control change, and expected row counts that don't match and do), then confirms the table it previewed against wasn't changed. It works in one scratch schema it creates and drops, prints no hosts, IDs or emails, and exits 0 when everything passes. Genie Code wrote it and ran it in the 0.1.38 enterprise round (6 of 6 and the production check, about 3 minutes); it's in the repository as it ran, apart from the notebook's `%python` line. Results from other workspaces and clouds are welcome as GitHub issues.
 
-## Outside test at 5 billion rows: the first finding (December 8, 2026)
+## Outside test at 5 billion rows: Phani's healthcare claims (December 8, 2026)
 
 Phani's next round is a healthcare claims pipeline with 5,000,000,000 bronze rows (4,871,129,621 after cleansing), built on his Premium workspace with Genie Code. The data built fine. The first bricksentry preview against it stopped with "Query timed out after running for 600s": the full comparison ran on a 2X-Small warehouse and passed the default 600-second limit for a running query. Nothing was written: the preview clone was dropped and the real table untouched.
 
-The limit is a setting (`timeout_s` under `backend:`, documented in the README), but the error didn't say so; his assistant found it by reading the source. **Fixed in 0.1.41:** the message now says nothing was decided and suggests a larger SQL warehouse, a higher `timeout_s`, or `sample_pct`. The previews are being rerun with `timeout_s: 3600` on a Small warehouse; results will be added here.
+The limit is a setting (`timeout_s` under `backend:`, documented in the README), but the error didn't say so; his assistant found it by reading the source. **Fixed in 0.1.41:** the message now says nothing was decided and suggests a larger SQL warehouse, a higher `timeout_s`, or `sample_pct`. 
+**The rerun, with `timeout_s: 3600` on a Small serverless warehouse,** against the silver claims table of 4,871,129,621 rows, following the same pattern as the 2-billion-row test:
+
+| Preview | Time | Result | Verdict |
+|---|---|---|---|
+| `MERGE` of a late-arrivals batch: 4,000 paid-amount corrections and 1,000 new claims | about 15 min (929 s) | Expected 1,000 added / 4,000 changed / 0 removed, matched exactly; no rules fired | `pass` (risk tier low, `safe_to_ship` true) |
+| `UPDATE` of the same 4,000 rows with `expect={"changed": 1}` | about 14 min (826–877 s across two runs) | 4,000 changed; `unexpected-row-count` fired | `needs_human` (risk tier high, `safe_to_ship` false) |
+
+A before-and-after snapshot of the real table (row count and the billed and paid totals) was identical, and the scratch schemas were dropped. Each full comparison took longer than the old 600-second default, which is why the first attempt stopped.
+
+The 1-million-row smoke test before it caught a mistake in the test itself: the batch was expected to change 4,000 rows, but about 823 of them were denied claims with a paid amount of 0, so multiplying by 1.25 left them unchanged. bricksentry reported 3,177 changed and asked a person; the batch was rebuilt from claims with a non-zero paid amount.
+
+The figures come from the run's summary by his assistant; the raw output isn't reproduced here. This is the largest full (unsampled) comparison so far.
 
 ## Outside test on a 3-billion-row table: Phani's retail orders (December 8, 2026)
 
@@ -57,7 +69,7 @@ Phani wrote up a second round on his Premium workspace (AWS, a SQL warehouse plu
 | 9 | Type change | 1,000 rows, full | `quantity` int to bigint reported |
 | 10 | 10 values set to NULL | 1,000 rows, full | 10 changed, 10 NULLs counted in the candidate, 990 unchanged |
 
-All ten behaved as designed. Cases 1 and 2 are sampled, and his report says so plainly: case 2 shows bricksentry found changes, not that it counted all 100. A 1% sample of 100 changed rows is expected to hold about one, so two is normal, and the counts are labelled as coming from the sample. The safety net for sampling is a different path that this round didn't exercise: when a sample shows no change, bricksentry compares a full-table checksum and, if the tables differ, re-runs the comparison on every row. The largest full (unsampled) comparison so far is still the 2-billion-row run below.
+All ten behaved as designed. Cases 1 and 2 are sampled, and his report says so plainly: case 2 shows bricksentry found changes, not that it counted all 100. A 1% sample of 100 changed rows is expected to hold about one, so two is normal, and the counts are labelled as coming from the sample. The safety net for sampling is a different path that this round didn't exercise: when a sample shows no change, bricksentry compares a full-table checksum and, if the tables differ, re-runs the comparison on every row. The largest full (unsampled) comparison so far is the 4.87-billion-row run above.
 
 ## Outside test at 2 billion rows: Phani's banking pipeline (December 8, 2026)
 
@@ -496,8 +508,8 @@ The full list of changes is in [CHANGELOG.md](CHANGELOG.md).
 
 - Azure and GCP workspaces (AWS is covered: Premium, by the maintainer and an outside tester), classic compute,
   and workspaces with restricted system-table access.
-- Full (unsampled) comparisons above 2 billion rows, and very wide real-world tables at that size (the largest full
-  comparison so far is the outside tester's 1.98-billion-row banking table; a 3-billion-row table was checked with a 1% sample). See "What a check costs" in the README; for big tables use `sample_pct`.
+- Full (unsampled) comparisons above 5 billion rows, and very wide real-world tables at that size (the largest full
+  comparison so far is the outside tester's 4.87-billion-row claims table). See "What a check costs" in the README; for big tables use `sample_pct`.
 - A full `databricks bundle deploy` of the job template in a fresh workspace, and the container image outside CI.
 
 If you can run the notebook in one of these setups, a [validation report](https://github.com/bricksentry/bricksentry/issues/new?template=validation_report.yml)
