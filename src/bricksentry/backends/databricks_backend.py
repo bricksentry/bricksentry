@@ -140,7 +140,9 @@ class DatabricksBackend(Backend):
                            "without starting: the warehouse is starting or busy with other queries. "
                            "Try again in a minute.")
             elif running_since is not None and now - running_since > self.timeout_s:
-                problem = f"Query timed out after running for {self.timeout_s}s"
+                problem = (f"Query timed out after running for {self.timeout_s}s, so nothing was decided. "
+                           "On a big table, use a larger SQL warehouse, raise timeout_s under backend: "
+                           "(Python: the backend dict), or set sample_pct.")
             if problem:
                 try:
                     api.cancel_execution(resp.statement_id)

@@ -100,9 +100,12 @@ def test_queued_query_gives_up_and_cancels(clock):
 def test_running_query_has_its_own_limit(clock):
     st = StuckStatements("RUNNING")
     b = DatabricksBackend(warehouse_id="wh", client=NS(statement_execution=st), timeout_s=50, queue_timeout_s=10)
-    with pytest.raises(BricksentryQueryError, match="running for 50s"):
+    with pytest.raises(BricksentryQueryError, match="running for 50s") as e:
         b.query("SELECT 1")  # running, so the 10 s queue limit doesn't apply
     assert st.cancelled == ["s1"]
+    # the message says how to get past the limit (an outside 5-billion-row run hit it on a 2X-Small warehouse)
+    for hint in ("larger SQL warehouse", "timeout_s", "sample_pct"):
+        assert hint in str(e.value)
 
 
 def test_call_time_limit_beats_per_query_limits(clock):
