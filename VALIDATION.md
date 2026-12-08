@@ -34,6 +34,25 @@ Please share what you see, especially from other clouds, classic compute and big
 - Workspace specifics (warehouse IDs, job IDs, users, internal table names) are left out on purpose.
 - **Reproduce it yourself:** [`scripts/verify_databricks.py`](scripts/verify_databricks.py) runs six of these checks on your own workspace (duplicate keys from a MERGE, the same MERGE done right, money moved between rows, a control change, and expected row counts that don't match and do), then confirms the table it previewed against wasn't changed. It works in one scratch schema it creates and drops, prints no hosts, IDs or emails, and exits 0 when everything passes. Genie Code wrote it and ran it in the 0.1.38 enterprise round (6 of 6 and the production check, about 3 minutes); it's in the repository as it ran, apart from the notebook's `%python` line. Results from other workspaces and clouds are welcome as GitHub issues.
 
+## Outside test on a 3-billion-row table: Phani's retail orders (December 8, 2026)
+
+Phani wrote up a second round on his Premium workspace (AWS, a SQL warehouse plus a serverless Python notebook), using the `diff` API directly with `order_id` as the key. Ten cases: two on a 3,000,000,000-row synthetic retail orders table (3,000,000,000 unique keys) against a shallow clone, and eight full comparisons on a controlled 1,000-row table. From his report:
+
+| # | Case | Method | Result |
+|---|---|---|---|
+| 1 | Clean clone against the baseline | 3B rows, `sample_pct=1` (about 29.99 million rows in the sample) | 0 added, 0 removed, 0 changed |
+| 2 | 100 rows updated | 3B rows, `sample_pct=1` | 2 changed rows found in the sample |
+| 3 | 100 rows inserted | 1,000 rows, full | 100 added, 0 removed, 0 changed |
+| 4 | 10 rows deleted | 1,000 rows, full | 10 removed |
+| 5 | 5 duplicate keys | 1,000 rows, full | `duplicate_keys_candidate` = 5; the 5 extra rows counted as added |
+| 6 | 5 keys set to NULL | 1,000 rows, full | `null_keys_candidate` = 5, 5 removed and 5 added (the old keys gone, the NULL-key rows new), 1 duplicate-key group (the five NULLs share a key) |
+| 7 | Column added | 1,000 rows, full | `customer_rating` (int) reported as added; counts unchanged |
+| 8 | Column dropped | 1,000 rows, full | `payment_method` (string) reported as removed |
+| 9 | Type change | 1,000 rows, full | `quantity` int to bigint reported |
+| 10 | 10 values set to NULL | 1,000 rows, full | 10 changed, 10 NULLs counted in the candidate, 990 unchanged |
+
+All ten behaved as designed. Cases 1 and 2 are sampled, and his report says so plainly: case 2 shows bricksentry found changes, not that it counted all 100. A 1% sample of 100 changed rows is expected to hold about one, so two is normal, and the counts are labelled as coming from the sample. The safety net for sampling is a different path that this round didn't exercise: when a sample shows no change, bricksentry compares a full-table checksum and, if the tables differ, re-runs the comparison on every row. The largest full (unsampled) comparison so far is still the 2-billion-row run below.
+
 ## Outside test at 2 billion rows: Phani's banking pipeline (December 8, 2026)
 
 On the same day, in the same Premium workspace on AWS (serverless SQL warehouse), Phani ran bricksentry 0.1.40 from PyPI with Genie Code, Databricks' coding assistant, against his own synthetic banking medallion pipeline, following the tester kit's pattern. The target was the silver transactions table: **1,976,103,683 rows** (cleansed from 2,000,000,000 bronze rows; gold reconciled to the cent before the test). Reported results:
@@ -471,8 +490,8 @@ The full list of changes is in [CHANGELOG.md](CHANGELOG.md).
 
 - Azure and GCP workspaces (AWS is covered: Premium, by the maintainer and an outside tester), classic compute,
   and workspaces with restricted system-table access.
-- Tables above 2 billion rows, and very wide real-world tables at that size (the largest run so far is the outside
-  tester's 1.98-billion-row banking table). See "What a check costs" in the README; for big tables use `sample_pct`.
+- Full (unsampled) comparisons above 2 billion rows, and very wide real-world tables at that size (the largest full
+  comparison so far is the outside tester's 1.98-billion-row banking table; a 3-billion-row table was checked with a 1% sample). See "What a check costs" in the README; for big tables use `sample_pct`.
 - A full `databricks bundle deploy` of the job template in a fresh workspace, and the container image outside CI.
 
 If you can run the notebook in one of these setups, a [validation report](https://github.com/bricksentry/bricksentry/issues/new?template=validation_report.yml)
