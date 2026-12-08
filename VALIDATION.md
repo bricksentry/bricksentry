@@ -44,7 +44,7 @@ The limit is a setting (`timeout_s` under `backend:`, documented in the README),
 | Preview | Time | Result | Verdict |
 |---|---|---|---|
 | `MERGE` of a late-arrivals batch: 4,000 paid-amount corrections and 1,000 new claims | about 15 min (929 s) | Expected 1,000 added / 4,000 changed / 0 removed, matched exactly; no rules fired | `pass` (risk tier low, `safe_to_ship` true) |
-| `UPDATE` of the same 4,000 rows with `expect={"changed": 1}` | about 14 min (826–877 s across two runs) | 4,000 changed; `unexpected-row-count` fired | `needs_human` (risk tier high, `safe_to_ship` false) |
+| `UPDATE` raising the paid amount of 4,000 rows by 10%, with `expect={"changed": 1}` | about 14 min (826–877 s across two runs) | 4,000 changed; `unexpected-row-count` fired | `needs_human` (risk tier high, `safe_to_ship` false) |
 
 A before-and-after snapshot of the real table (row count and the billed and paid totals) was identical, and the scratch schemas were dropped. Each full comparison took longer than the old 600-second default, which is why the first attempt stopped.
 
