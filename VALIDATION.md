@@ -34,6 +34,36 @@ Please share what you see, especially from other clouds, classic compute and big
 - Workspace specifics (warehouse IDs, job IDs, users, internal table names) are left out on purpose.
 - **Reproduce it yourself:** [`scripts/verify_databricks.py`](scripts/verify_databricks.py) runs six of these checks on your own workspace (duplicate keys from a MERGE, the same MERGE done right, money moved between rows, a control change, and expected row counts that don't match and do), then confirms the table it previewed against wasn't changed. It works in one scratch schema it creates and drops, prints no hosts, IDs or emails, and exits 0 when everything passes. Genie Code wrote it and ran it in the 0.1.38 enterprise round (6 of 6 and the production check, about 3 minutes); it's in the repository as it ran, apart from the notebook's `%python` line. Results from other workspaces and clouds are welcome as GitHub issues.
 
+## The Marketplace tester kit and 1 billion rows on 0.1.39 (December 8, 2026)
+
+The released 0.1.39 from PyPI, by the maintainer with Claude driving the notebooks. Two workspaces this time: the Free Edition one above, and a Premium workspace with a Small serverless SQL warehouse.
+
+**The tester kit through a private Databricks Marketplace listing.** Two made-up tables (`orders`, 5 rows; `updates`, 3 rows) were shared from the Premium workspace through a private exchange and received in the Free Edition workspace with **Get instant access**. So Free Edition can receive a private listing, though it can't publish one. From there, following the steps on the listing:
+
+| Check | Free Edition notebook (Python API) | Premium, CLI from the maintainer's Mac (reported by the maintainer) |
+|---|---|---|
+| Read the shared tables | 5 rows | not needed: copies of the provider's own tables |
+| `MERGE` of `updates` into `orders` | `warn`: 1 added, 2 changed (`many-rows-changed`, `numeric-total-moved`) | as expected |
+| `UPDATE` of all 5 rows with `--expect-changed 1` | `needs_human`: 5 changed (`unexpected-row-count` and the two above) | as expected |
+| `orders` afterwards | 5 rows, `amount` total unchanged at 555.00 | not checked separately |
+
+On a 5-row table every change trips the default policy's size rules, so `warn` is the expected verdict for the correct MERGE.
+
+**1 billion rows on Premium.** Two synthetic tables with the same five previews, both in a scratch schema dropped at the end, and the base table's row count, total and Delta history unchanged after each round:
+
+| Preview | Narrow table (4 columns, 0.04 GB on disk) | Realistic table (6 columns of random values, 11.61 GB) |
+|---|---|---|
+| Table created | 31 s (with a 10M-row MERGE source) | 90 s (same) |
+| `UPDATE` of 1% | 145 s, exact (10,000,000), `pass` | 103 s, exact, **`needs_human` (`changed-during-check`)**, see below |
+| `UPDATE` of every row | 417 s, exact (1,000,000,000), `warn` | 107 s, exact (999,999,513: 487 rows had amount 0.00, so doubling left them unchanged), `warn` |
+| `DELETE` of 10% | 72 s, exact (100,000,000 removed), `needs_human` (`row-loss`) | 72 s, exact, `needs_human` (`row-loss`) |
+| `MERGE` from a 10M-row source (0.1.39's source checks included) | 107 s, exact (10,000,000 changed), `pass` | 101 s, exact, `pass` |
+| `UPDATE` of 1% with `sample_pct: 10` | 55 s, 1,000,821 in the sample (estimates 10.0M), `pass` | 50 s, same counts, **`needs_human` (`changed-during-check`)** |
+
+The narrow table compresses to almost nothing, so its timings flatter bricksentry; the realistic table is the better guide, and real, wider tables will be slower again. These runs aren't directly comparable with the November Free Edition runs below (different warehouse and data).
+
+**Finding, to fix in 0.1.40: Databricks auto-compaction on the preview clone.** Both 1% `UPDATE`s on the realistic table came back `needs_human` with "a table changed while it was being checked". The base table's history held only its creation, so the change was on bricksentry's own clone. A repeat run that kept the clone's history before it was dropped showed why: `CLONE` (v0), the `UPDATE` (v1), then `OPTIMIZE` with `"auto": "true"` (v2) two seconds later — Databricks auto-compacting the clone after a write that touched many files (the table has deletion vectors on). In that repeat the compaction landed before the diff pinned the clone, and the result was `pass` with exact counts; when it lands while the check is running, the clone's version moves and bricksentry asks a person. The counts are right either way, since the diff reads pinned versions, but the verdict is needlessly cautious on large tables. Planned: turn auto-compaction off on preview clones, and don't count commits that change no data (`OPTIMIZE`, compaction) as a change during the check.
+
 ## Seven enterprise scenarios on 0.1.38, and 0.1.39 (December 6, 2026)
 
 Genie Code, the AI agent in Databricks, ran seven scenarios against the released 0.1.38 on serverless compute in a Free Edition workspace with a 2X-Small SQL warehouse, through the Python API and the hook's decision function. Six passed; one found a real gap, fixed in 0.1.39.
