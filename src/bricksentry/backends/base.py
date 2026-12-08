@@ -49,6 +49,11 @@ def time_left() -> float | None:
     d = _DEADLINE.get()
     return None if d is None else d - time.monotonic()
 
+# Delta operations that rewrite files without changing any row: a table that only got these
+# since a version still holds the same data. Auto-compaction is logged as OPTIMIZE.
+MAINTENANCE_OPERATIONS = frozenset({"OPTIMIZE", "VACUUM START", "VACUUM END"})
+MAX_MAINTENANCE_COMMITS = 20
+
 NUMERIC_PREFIXES = (
     "tinyint", "smallint", "int", "bigint", "long", "short", "byte", "integer",
     "float", "double", "real", "decimal", "numeric", "hugeint", "ubigint", "uinteger",
@@ -225,6 +230,29 @@ class Backend(ABC):
     def history(self, table: str, limit: int = 50) -> list[dict[str, Any]]:
         """Table history rows (version, timestamp, operation, ...), newest first."""
         raise NotImplementedError(f"the {self.name} backend has no table history")
+
+    def data_unchanged_between(self, table: str, v_from: int | None, v_to: int | None) -> bool:
+        """True only when every commit after ``v_from`` up to ``v_to`` is maintenance that
+        can't change rows: ``OPTIMIZE`` (including Databricks auto-compaction) or ``VACUUM``.
+        A missing commit, any other operation, too many commits or an error gives False, so
+        the caller treats the table as changed."""
+        if v_from is None or v_to is None:
+            return False
+        v_from, v_to = int(v_from), int(v_to)
+        if v_to == v_from:
+            return True
+        if v_to < v_from or v_to - v_from > MAX_MAINTENANCE_COMMITS:
+            return False
+        try:
+            rows = self.history(table, limit=50)
+        except Exception:
+            return False
+        ops: dict[int, str] = {}
+        for r in rows or []:
+            v = r.get("version")
+            if v is not None:
+                ops[int(v)] = str(r.get("operation") or "").strip().upper()
+        return all(ops.get(v) in MAINTENANCE_OPERATIONS for v in range(v_from + 1, v_to + 1))
 
     def clone_version(self, source: str, target: str, version: int) -> None:
         """Cheap copy of ``source`` as it was at ``version``."""

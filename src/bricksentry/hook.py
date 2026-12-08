@@ -18,6 +18,8 @@ A matching preview: block                       deny, with the rules that fired
 No preview, a different statement, or a          deny: preview this exact statement first
 preview older than ``max_age_minutes``
 The table changed since the preview             deny: preview again
+(maintenance commits only - OPTIMIZE,            (allowed, noted in the context)
+auto-compaction, VACUUM - aren't a change)
 A table it reads (MERGE source, join,            deny: preview again
 subquery, view, SQL function) changed,
 was recreated or dropped since the preview
@@ -370,14 +372,19 @@ def decide_statement(sql: str, ctx: Context) -> Decision:
             return _ask(f"the preview of this statement ran as {who.get('user') or 'another identity'}, not "
                         f"{now_who.get('user') or 'the current one'}. Approve only if that's expected.")
     base = entry.get("base_version")
+    note = ""
     if bool(_setting(cfg, "check_version", True)) and base is not None:
         ok, now = ctx.call(lambda: ctx.backend().current_version(target))
         if not ok or now is None:
             return _ask(f"couldn't confirm {target} is unchanged since the preview (version {base}).")
         if int(now) != int(base):
-            return _deny(f"{target} changed since the preview (version {base} -> {now}). Preview the statement "
-                         "again before running it.")
-    note = ""
+            # OPTIMIZE / auto-compaction / VACUUM rewrite files but never rows: still the
+            # data the preview saw. Anything else, or a history that can't be read, denies.
+            ok2, same = ctx.call(lambda: ctx.backend().data_unchanged_between(target, int(base), int(now)))
+            if not (ok2 and same is True):
+                return _deny(f"{target} changed since the preview (version {base} -> {now}). Preview the statement "
+                             "again before running it.")
+            note = f"; {target} only had maintenance commits since (version {base} -> {now})"
     if bool(_setting(cfg, "check_sources", True)):
         recorded = entry.get("sources")
         if not isinstance(recorded, dict):
@@ -390,7 +397,7 @@ def decide_statement(sql: str, ctx: Context) -> Decision:
         if problem:
             kind, reason = problem
             return _deny(reason) if kind == "deny" else _ask(reason + ". Approve only if you've checked.")
-        note = f"; {sources.describe(recorded)}"
+        note += f"; {sources.describe(recorded)}"
     return Decision("context", f"bricksentry: this write matches a preview that got {verdict.upper()} "
                                f"({_summary(entry)}{note}).")
 

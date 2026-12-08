@@ -66,7 +66,7 @@ Start a new Codex session afterwards. `codex mcp list` should show `bricksentry`
 | A preview that got `needs_human` | Claude Code asks you to approve or refuse |
 | A preview that got `block` | Denied, with the rules that fired |
 | No preview, a different statement, or a preview over 30 minutes old | Denied: preview this exact statement first |
-| The table changed since the preview | Denied: preview again |
+| The table changed since the preview | Denied: preview again. Maintenance commits that change no rows (`OPTIMIZE`, including Databricks auto-compaction, and `VACUUM`) don't count, on the table or its sources |
 | A table the statement reads changed, was recreated or was dropped since the preview (a MERGE source, a join or subquery, and tables inside views and SQL functions) | Denied: preview again |
 | A preview made by a bricksentry older than 0.1.39 | Denied: preview again |
 | A table the statement reads that the preview couldn't pin down (a table function, a path, a version it couldn't read) | Claude Code asks you |

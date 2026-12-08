@@ -235,9 +235,14 @@ class DatabricksBackend(Backend):
         return out
 
     def clone(self, source: str, target: str) -> None:
-        self.execute(
-            f"CREATE OR REPLACE TABLE {self.qualified(target)} SHALLOW CLONE {self.qualified(source)}"
-        )
+        # Auto-compaction off on the clone: Databricks otherwise adds an OPTIMIZE commit a
+        # few seconds after a write that touches many files, and a clone whose version moves
+        # during the diff makes the check ask a person for nothing.
+        sql = f"CREATE OR REPLACE TABLE {self.qualified(target)} SHALLOW CLONE {self.qualified(source)}"
+        try:
+            self.execute(sql + " TBLPROPERTIES ('delta.autoOptimize.autoCompact' = 'false')")
+        except Exception:
+            self.execute(sql)
 
     def _name_filter(self, names: list[str], cat_col: str, schema_col: str, name_col: str, loose_single: bool):
         conds = []
