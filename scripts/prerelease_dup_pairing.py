@@ -1,4 +1,5 @@
 # Databricks notebook source
+# ruff: noqa: E402, F821
 # MAGIC %md
 # MAGIC # bricksentry pre-release check: duplicate-key pairing
 # MAGIC Checks the change that pairs duplicate keys only where copies exist (from the 10-billion-row outside test).
