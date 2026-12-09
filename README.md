@@ -13,7 +13,7 @@ A pipeline change or an AI agent's MERGE can look right, pass every test and sti
 - **Agents see counts, never values,** and only for the tables you allow, including tables reached through views and SQL functions.
 - **Fits how you work:** a GitHub PR check, a Databricks job task, a CLI, Python, or an MCP server for AI agents (with token auth over the network). Rollback plans come with every verdict.
 
-*Public beta: tested in [ten adversarial rounds](VALIDATION.md) with every finding fixed and published, then on Databricks Premium at 1 billion rows and, by an outside tester, at up to 5 billion rows.*
+*Public beta: tested in [ten adversarial rounds](VALIDATION.md) with every finding fixed and published, then on Databricks Premium at 1 billion rows and, by an outside tester, at up to 10 billion rows.*
 
 **[Try it in 30 seconds](#1-try-it-in-30-seconds-on-your-laptop)** · **[Check every change on Databricks](#2-check-every-change-to-your-tables-on-databricks)** · **[Docs: bricksentry.org](https://bricksentry.org)** · **[Validated live: what we tested and found](VALIDATION.md)** · **[LinkedIn](https://www.linkedin.com/company/bricksentry-org/)**
 
@@ -529,7 +529,7 @@ Don't point `BRICKSENTRY_LEDGER` or `assessment_store` at a Unity Catalog volume
 
 ## Project status: public beta
 
-bricksentry is in **public beta** (0.1.x). The author first tested it hard on Databricks Free Edition: ten adversarial rounds, then edge-case, scale (up to a billion rows) and platform rounds, and end-to-end runs with AI agents in Genie Code, Claude Code and Codex, with every serious finding fixed and re-verified ([VALIDATION.md](VALIDATION.md)). It has since been run on Databricks Premium on AWS: 1 billion rows, seven enterprise scenarios, the agent hook and the MCP server. Data engineers outside the project are now trying it on their own workspaces, including a PySpark notebook pipeline on classic compute on AWS, and an outside tester on Premium ran the tester kit (all checks passed) previewed changes to a 2-billion-row banking table and a 4.87-billion-row claims table, and ran ten diff cases including sampled checks of a 3-billion-row table ([VALIDATION.md](VALIDATION.md)). It has not yet run for weeks on another team's production pipelines, and there is no full validation report yet from classic compute, Azure or GCP. That's what the beta is for.
+bricksentry is in **public beta** (0.1.x). The author first tested it hard on Databricks Free Edition: ten adversarial rounds, then edge-case, scale (up to a billion rows) and platform rounds, and end-to-end runs with AI agents in Genie Code, Claude Code and Codex, with every serious finding fixed and re-verified ([VALIDATION.md](VALIDATION.md)). It has since been run on Databricks Premium on AWS: 1 billion rows, seven enterprise scenarios, the agent hook and the MCP server. Data engineers outside the project are now trying it on their own workspaces, including a PySpark notebook pipeline on classic compute on AWS, and an outside tester on Premium ran the tester kit (all checks passed) previewed changes to a 2-billion-row banking table and a 4.87-billion-row claims table, ran ten diff cases including sampled checks of a 3-billion-row table, and checked a 10-billion-row table, where one full comparison ran on every row ([VALIDATION.md](VALIDATION.md)). It has not yet run for weeks on another team's production pipelines, and there is no full validation report yet from classic compute, Azure or GCP. That's what the beta is for.
 
 **What you can rely on in the beta:**
 

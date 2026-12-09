@@ -34,6 +34,27 @@ Please share what you see, especially from other clouds, classic compute and big
 - Workspace specifics (warehouse IDs, job IDs, users, internal table names) are left out on purpose.
 - **Reproduce it yourself:** [`scripts/verify_databricks.py`](scripts/verify_databricks.py) runs six of these checks on your own workspace (duplicate keys from a MERGE, the same MERGE done right, money moved between rows, a control change, and expected row counts that don't match and do), then confirms the table it previewed against wasn't changed. It works in one scratch schema it creates and drops, prints no hosts, IDs or emails, and exits 0 when everything passes. Genie Code wrote it and ran it in the 0.1.38 enterprise round (6 of 6 and the production check, about 3 minutes); it's in the repository as it ran, apart from the notebook's `%python` line. Results from other workspaces and clouds are welcome as GitHub issues.
 
+## Outside test at 10 billion rows: Phani's energy readings (December 9, 2026)
+
+Phani's next round, on 0.1.41 from PyPI: a synthetic energy and utilities table of exactly 10,000,000,000 rows (count verified) on a Medium SQL warehouse, with `timeout_s: 1800` and `sample_pct=1` (about 100 million rows in the sample). From his report:
+
+| Case | Result |
+|---|---|
+| Clean clone against the baseline | 99,978,617 sampled rows each side; 0 added, 0 removed, 0 changed |
+| 100 rows updated (retest: 100 keys chosen inside the sample) | all 100 changed |
+| 100 rows deleted (retest: 100 keys chosen inside the sample) | all 100 removed |
+| 100 rows inserted | the sample showed no change; **the sample guard found that the full tables differed and re-ran the comparison on all 10 billion rows: 100 added, 0 removed, 0 changed** |
+| One duplicate key inside the sample | 1 duplicate key in the candidate, 1 added row |
+| One duplicate key outside the sample | **timed out at 1,800 s; nothing was decided** (fixed in the next release, below) |
+
+The insert case is the largest full comparison so far: every one of the 10 billion rows, inside the 30-minute limit on a Medium warehouse. Its duration wasn't recorded.
+
+The first update and delete attempts changed keys 1–100, and only 2 of each fell in the 1% sample, so bricksentry reported 2. That is how sampling works: when a sample finds changes, the counts are the sample's (and labelled as sampled); the whole table is re-checked only when the sample finds none. A sampled check tells you that something changed, not exactly how much.
+
+**Finding:** the duplicate key outside the sample sent the sample guard into a full comparison, and with any duplicate key the full comparison numbered every row of both tables to pair copies. That made it several times heavier than the insert case's full comparison, and it ran past 30 minutes. It failed closed (no verdict, nothing written). Fixed on main for the next release: only rows whose key has copies are numbered and paired, with identical counts on 500 random test tables. Not yet re-run at 10 billion rows.
+
+His report keeps the same scope throughout: sampled results validate the sampled rows, not all 10 billion.
+
 ## Outside test at 5 billion rows: Phani's healthcare claims (December 8, 2026)
 
 Phani's next round is a healthcare claims pipeline with 5,000,000,000 bronze rows (4,871,129,621 after cleansing), built on his Premium workspace with Genie Code. The data built fine. The first bricksentry preview against it stopped with "Query timed out after running for 600s": the full comparison ran on a 2X-Small warehouse and passed the default 600-second limit for a running query. Nothing was written: the preview clone was dropped and the real table untouched.
@@ -69,7 +90,7 @@ Phani wrote up a second round on his Premium workspace (AWS, a SQL warehouse plu
 | 9 | Type change | 1,000 rows, full | `quantity` int to bigint reported |
 | 10 | 10 values set to NULL | 1,000 rows, full | 10 changed, 10 NULLs counted in the candidate, 990 unchanged |
 
-All ten behaved as designed. Cases 1 and 2 are sampled, and his report says so plainly: case 2 shows bricksentry found changes, not that it counted all 100. A 1% sample of 100 changed rows is expected to hold about one, so two is normal, and the counts are labelled as coming from the sample. The safety net for sampling is a different path that this round didn't exercise: when a sample shows no change, bricksentry compares a full-table checksum and, if the tables differ, re-runs the comparison on every row. The largest full (unsampled) comparison so far is the 4.87-billion-row run above.
+All ten behaved as designed. Cases 1 and 2 are sampled, and his report says so plainly: case 2 shows bricksentry found changes, not that it counted all 100. A 1% sample of 100 changed rows is expected to hold about one, so two is normal, and the counts are labelled as coming from the sample. The safety net for sampling is a different path that this round didn't exercise: when a sample shows no change, bricksentry compares a full-table checksum and, if the tables differ, re-runs the comparison on every row. The largest full (unsampled) comparison so far is the 10-billion-row insert case above.
 
 ## Outside test at 2 billion rows: Phani's banking pipeline (December 8, 2026)
 
@@ -508,8 +529,8 @@ The full list of changes is in [CHANGELOG.md](CHANGELOG.md).
 
 - Azure and GCP workspaces (AWS is covered: Premium, by the maintainer and an outside tester), classic compute,
   and workspaces with restricted system-table access.
-- Full (unsampled) comparisons above 5 billion rows, and very wide real-world tables at that size (the largest full
-  comparison so far is the outside tester's 4.87-billion-row claims table). See "What a check costs" in the README; for big tables use `sample_pct`.
+- Full (unsampled) comparisons above 10 billion rows, and very wide real-world tables at that size (the largest
+  full comparison so far is the outside tester's 10-billion-row insert case, reached through the sample guard). See "What a check costs" in the README; for big tables use `sample_pct`.
 - A full `databricks bundle deploy` of the job template in a fresh workspace, and the container image outside CI.
 
 If you can run the notebook in one of these setups, a [validation report](https://github.com/bricksentry/bricksentry/issues/new?template=validation_report.yml)
