@@ -8,7 +8,7 @@
           {
             "type": "command",
             "command": "uvx",
-            "args": ["--from", "bricksentry[databricks]==0.1.41", "bricksentry", "hook", "pre-tool-use"],
+            "args": ["--from", "bricksentry[databricks]==0.1.42", "bricksentry", "hook", "pre-tool-use"],
             "timeout": 120
           }
         ]

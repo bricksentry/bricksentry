@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.42 (2026-12-09)
 
 From Phani's 10-billion-row test on Databricks (see VALIDATION.md).
 
