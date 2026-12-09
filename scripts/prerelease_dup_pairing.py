@@ -49,7 +49,7 @@ if not WAREHOUSE_ID:
 
 print("bricksentry", bricksentry.__version__, "| new pairing code:", "__bs_dk" in inspect.getsource(diff_mod))
 backend = make_backend({"type": "databricks", "warehouse_id": WAREHOUSE_ID, "timeout_s": 1800})
-S = f"`{WORK}`.bricksentry_dup_check"
+S = f"{WORK}.bricksentry_dup_check"
 backend.execute(f"CREATE SCHEMA IF NOT EXISTS {S}")
 results = []
 
@@ -100,5 +100,5 @@ check("validation battery", failed == 0, f"{passed} of {len(battery)}, {time.tim
 # COMMAND ----------
 
 backend.execute(f"DROP SCHEMA IF EXISTS {S} CASCADE")
-backend.execute(f"DROP SCHEMA IF EXISTS `{WORK}`.bricksentry_dup_check_battery CASCADE")
+backend.execute(f"DROP SCHEMA IF EXISTS {WORK}.bricksentry_dup_check_battery CASCADE")
 print("OVERALL:", "ALL PASS" if all(ok for _, ok in results) else "FAILURES", f"({sum(ok for _, ok in results)} of {len(results)})")
