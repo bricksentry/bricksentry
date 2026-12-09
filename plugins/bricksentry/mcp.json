@@ -4,7 +4,7 @@
       "command": "uvx",
       "args": [
         "--from",
-        "bricksentry[databricks,mcp]==0.1.41",
+        "bricksentry[databricks,mcp]==0.1.42",
         "bricksentry",
         "mcp"
       ],
