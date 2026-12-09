@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+From Phani's 10-billion-row test on Databricks (see VALIDATION.md).
+
+- **One duplicate key no longer makes a full comparison number every row.** When a key appeared more than once on either side, the diff paired copies by numbering every row of both tables (a window sort over the whole table, twice, plus two extra joins). On a 10-billion-row table, one duplicate key outside a 1% sample sent the sample guard into a full comparison that ran past a 30-minute limit. Now only rows whose key has copies are numbered and paired; every other row passes through with a fixed marker. Counts, totals and verdicts are unchanged: old and new code gave identical results on 500 random tables with duplicate and NULL keys, and 496 of them had duplicates. Only the example rows shown for a key with several changed copies may differ, as before. On 5 million rows in DuckDB, a diff with one duplicate key went from about 3.5 times the cost of a plain diff to about 1.8 times.
+
 ## 0.1.41 (2026-12-08)
 
 Found by Phani, a beta tester, in his 5-billion-row test on Databricks Premium (see VALIDATION.md). A message change only; no behavior changed.

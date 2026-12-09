@@ -310,12 +310,39 @@ def _diff(
         )
         st = backend.string_type
         h = backend.row_hash(hash_cols, b_cols) if hash_cols else None
-        if h is None:  # no row hash: number the copies of each key in no particular order
-            def side(tbl: str, alias: str) -> str:
-                return (f"{alias} AS (SELECT *, 1 AS {present}, CAST(ROW_NUMBER() OVER (PARTITION BY {kc} "
-                        f"ORDER BY {kc}) AS {st}) AS {occ} FROM {ref(tbl)}{sample_where()})")
+        # Only rows whose key is duplicated on either side need pairing. Numbering every
+        # row of both tables made one duplicate key cost a sort of the whole table (a
+        # 10-billion-row full comparison ran past its time limit), so the keys with copies
+        # are found first and every other row passes straight through with a fixed marker.
+        dkf = q("__bs_dk")
+        raw2 = f"{raw_cte(base, 'b_raw')}, {raw_cte(candidate, 'c_raw')}"
+        dk = (f"dk AS (SELECT {kc} FROM b_raw GROUP BY {kc} HAVING COUNT(*) > 1 "
+              f"UNION SELECT {kc} FROM c_raw GROUP BY {kc} HAVING COUNT(*) > 1)")
+        dk_on = " AND ".join(f"d.{q(k)} IS NOT DISTINCT FROM r.{q(k)}" for k in keys)
 
-            ctes = f"WITH {side(base, 'b_src')}, {side(candidate, 'c_src')}"
+        def flagged(raw: str, alias: str) -> str:
+            return (f"{alias} AS (SELECT r.*, CASE WHEN d.{dkf} IS NULL THEN 0 ELSE 1 END AS {dkf} "
+                    f"FROM {raw} r LEFT JOIN (SELECT {kc}, 1 AS {dkf} FROM dk) d ON {dk_on})")
+
+        def dup_rows(flag: str, alias: str) -> str:
+            return f"{alias} AS (SELECT * FROM {flag} WHERE {dkf} = 1)"
+
+        def joined(paired_cte: str, flag: str, cols: dict, alias: str) -> str:
+            sel = ", ".join(q(c) for c in cols)
+            return (f"{alias} AS (SELECT {sel}, {present}, {occ} FROM {paired_cte} UNION ALL "
+                    f"SELECT {sel}, {present}, CAST('k' AS {st}) AS {occ} FROM {flag} WHERE {dkf} = 0)")
+
+        head = [raw2, dk, flagged("b_raw", "b_f"), flagged("c_raw", "c_f"),
+                dup_rows("b_f", "b_d"), dup_rows("c_f", "c_d")]
+        if h is None:  # no row hash: number the copies of each key in no particular order
+            def side(src: str, alias: str) -> str:
+                return (f"{alias} AS (SELECT *, CAST(ROW_NUMBER() OVER (PARTITION BY {kc} "
+                        f"ORDER BY {kc}) AS {st}) AS {occ} FROM {src})")
+
+            ctes = "WITH " + ", ".join(head + [
+                side("b_d", "b_p"), side("c_d", "c_p"),
+                joined("b_p", "b_f", b_cols, "b_src"), joined("c_p", "c_f", c_cols, "c_src"),
+            ])
         else:
             # Two steps, so one changed copy can't shift the pairing of the others:
             # 1. identical copies match each other (same key, same row hash, numbered
@@ -323,9 +350,9 @@ def _diff(
             # 2. only the copies left over on each side are paired, by rank within the key.
             hh, hn, hm = q("__bs_h"), q("__bs_hn"), q("__bs_m")
 
-            def hashed(tbl: str, alias: str) -> str:
-                return (f"{alias} AS (SELECT *, 1 AS {present}, {h} AS {hh}, ROW_NUMBER() OVER "
-                        f"(PARTITION BY {kc}, {h} ORDER BY {kc}) AS {hn} FROM {ref(tbl)}{sample_where()})")
+            def hashed(src: str, alias: str) -> str:
+                return (f"{alias} AS (SELECT *, {h} AS {hh}, ROW_NUMBER() OVER "
+                        f"(PARTITION BY {kc}, {h} ORDER BY {kc}) AS {hn} FROM {src})")
 
             def marked(src: str, other: str, alias: str) -> str:
                 on = " AND ".join(f"o.{q(k)} IS NOT DISTINCT FROM s.{q(k)}" for k in keys)
@@ -339,11 +366,12 @@ def _diff(
                         f"ELSE CONCAT('u', CAST(ROW_NUMBER() OVER (PARTITION BY {kc}, {hm} ORDER BY {hh}) AS {st})) "
                         f"END AS {occ} FROM {src})")
 
-            ctes = ("WITH " + ", ".join([
-                hashed(base, "b_h"), hashed(candidate, "c_h"),
+            ctes = "WITH " + ", ".join(head + [
+                hashed("b_d", "b_h"), hashed("c_d", "c_h"),
                 marked("b_h", "c_h", "b_m"), marked("c_h", "b_h", "c_m"),
-                paired("b_m", "b_src"), paired("c_m", "c_src"),
-            ]))
+                paired("b_m", "b_p"), paired("c_m", "c_p"),
+                joined("b_p", "b_f", b_cols, "b_src"), joined("c_p", "c_f", c_cols, "c_src"),
+            ])
     else:
         ctes = raw_ctes
     # Null-safe key match: a NULL key in production matches a NULL key in the candidate.
