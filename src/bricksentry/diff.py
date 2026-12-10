@@ -92,6 +92,8 @@ def _finish(backend, d, base, candidate, keys, pins, *, table, sample_pct, segme
     # schema changed: a retyped column can still hide changed values outside the sample.
     rows_look_unchanged = d.added_rows == 0 and d.removed_rows == 0 and d.changed_rows == 0
     if not (sample_pct and sample_guard and rows_look_unchanged):
+        if d.sampled_pct:
+            d.notes.append(_sample_counts_note(d))
         return d
     cols = list(d.keys) + [c.column for c in d.columns]
     try:
@@ -108,6 +110,19 @@ def _finish(backend, d, base, candidate, keys, pins, *, table, sample_pct, segme
         "so the diff was re-run on all rows."
     )
     return full_d
+
+
+def _sample_counts_note(d: TableDiff) -> str:
+    """Say plainly that the row counts are the sample's, with a scaled estimate."""
+    pct = float(d.sampled_pct or 0)
+    if d.added_rows == 0 and d.removed_rows == 0 and d.changed_rows == 0:
+        return (f"No row changes in the {pct:g}% key sample. The rest of the table wasn't compared "
+                "(sample_guard is off), so changes outside the sample can't be ruled out.")
+    scale = 100.0 / pct if pct > 0 else 1.0
+    parts = [f"{round(n * scale):,} {what}" for n, what in
+             ((d.added_rows, "added"), (d.removed_rows, "removed"), (d.changed_rows, "changed")) if n]
+    return (f"Row counts are from a {pct:g}% key sample, not the whole table. Scaled to the whole table that is "
+            f"roughly {', '.join(parts)} (an estimate; run without sample_pct for exact counts).")
 
 
 def _maintenance_only(backend: Backend, table: str, v_from: int, v_to: int) -> bool:

@@ -215,6 +215,7 @@ class Context:
         self._config = None
         self._backend = None
         self.time_limit_s = time_limit_s
+        self.last_error: str | None = None  # why the last backend call failed, for the reason shown
 
     @property
     def config(self):
@@ -248,9 +249,22 @@ class Context:
         t = threading.Thread(target=run, daemon=True)
         t.start()
         t.join(self.time_limit_s)
-        if t.is_alive() or "e" in box:
+        if t.is_alive():
+            self.last_error = f"no answer from Databricks within {self.time_limit_s:g}s"
+            return False, None
+        if "e" in box:
+            self.last_error = _short_error(box["e"])
             return False, None
         return True, box.get("v")
+
+
+def _short_error(e: BaseException) -> str:
+    text = " ".join(str(e).split()) or type(e).__name__
+    return text if len(text) <= 200 else text[:197] + "..."
+
+
+def _why(ctx) -> str:
+    return getattr(ctx, "last_error", None) or "the Databricks call failed"
 
 
 def _load_project_config(cwd: str | None):
@@ -364,7 +378,9 @@ def decide_statement(sql: str, ctx: Context) -> Decision:
     if bool(_setting(cfg, "check_identity", True)) and isinstance(who, dict) and who.get("workspace"):
         ok, now_who = ctx.call(lambda: ctx.backend().identity())
         if not ok or not isinstance(now_who, dict):
-            return _ask(f"couldn't confirm this write runs where the preview ran ({who.get('workspace')}).")
+            return _ask(f"couldn't confirm this write runs where the preview ran ({who.get('workspace')}): "
+                        f"{_why(ctx)}. The hook connects to Databricks on its own, with the same profile or "
+                        "environment variables as the bricksentry command line; check that it can sign in here.")
         if (now_who.get("workspace") or "") != who["workspace"]:
             return _deny(f"the preview of this statement ran on a different workspace ({who['workspace']}), not "
                          f"{now_who.get('workspace') or 'this one'}. Preview it here before running it.")
@@ -376,7 +392,7 @@ def decide_statement(sql: str, ctx: Context) -> Decision:
     if bool(_setting(cfg, "check_version", True)) and base is not None:
         ok, now = ctx.call(lambda: ctx.backend().current_version(target))
         if not ok or now is None:
-            return _ask(f"couldn't confirm {target} is unchanged since the preview (version {base}).")
+            return _ask(f"couldn't confirm {target} is unchanged since the preview (version {base}): {_why(ctx)}.")
         if int(now) != int(base):
             # OPTIMIZE / auto-compaction / VACUUM rewrite files but never rows: still the
             # data the preview saw. Anything else, or a history that can't be read, denies.

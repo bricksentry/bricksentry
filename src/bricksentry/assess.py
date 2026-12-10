@@ -368,8 +368,69 @@ class Bricksentry:
         assessment.verdict = Verdict.worst([x.verdict for x in assessment.tables])
 
     def was_previewed(self, assessment_id: str) -> bool:
-        """True when the assessment came from preview_write (a direct write, not a PR)."""
-        return assessment_id in self._previewed
+        """True when the assessment came from preview_write (a direct write, not a PR): made
+        by this process, or found in the preview ledger (another process, or before a restart)."""
+        if assessment_id in self._previewed:
+            return True
+        from bricksentry import ledger
+
+        return ledger.find_by_id(assessment_id) is not None
+
+    def preview_freshness(self, assessment_id: str) -> str | None:
+        """Why a preview can no longer be relied on, or None while it still holds.
+
+        A preview describes the target and the tables the statement reads at the versions it
+        ran against. This applies the hook's checks: the preview is no older than
+        ``hook.max_age_minutes`` (30), the target has had no data change since (maintenance
+        commits such as OPTIMIZE don't count), and no table the statement reads has changed.
+        Checks the hook settings turn off are skipped here too. Returns None for an
+        assessment that didn't come from preview_write."""
+        import time
+
+        from bricksentry import ledger
+
+        entry = ledger.find_by_id(assessment_id)
+        if entry is None:
+            return None
+        hook = getattr(self.config, "hook", None) or {}
+
+        def setting(key, default):
+            v = hook.get(key, default)
+            return default if v is None else v
+
+        max_age = float(setting("max_age_minutes", 30)) * 60
+        try:
+            age = time.time() - float(entry.get("ts", 0))
+        except Exception:
+            age = max_age + 1
+        if not 0 <= age <= max_age:
+            return (f"the preview is {int(age // 60)} minutes old, past the {int(max_age // 60)}-minute limit "
+                    "(hook.max_age_minutes)")
+
+        def call(fn, *args):
+            try:
+                return True, fn(*args)
+            except Exception:
+                return False, None
+
+        target = str(entry.get("target") or "")
+        base = entry.get("base_version")
+        if bool(setting("check_version", True)) and base is not None and target:
+            ok, now = call(lambda: self.backend.current_version(target))
+            if not ok or now is None:
+                return f"couldn't confirm {target} is unchanged since the preview (version {base})"
+            if int(now) != int(base):
+                ok2, same = call(lambda: self.backend.data_unchanged_between(target, int(base), int(now)))
+                if not (ok2 and same is True):
+                    return f"{target} changed since the preview (version {base} -> {now})"
+        recorded = entry.get("sources")
+        if bool(setting("check_sources", True)) and isinstance(recorded, dict):
+            from bricksentry import sources
+
+            problem = sources.check(lambda: self.backend, recorded, call)
+            if problem:
+                return problem[1]
+        return None
 
     def _sweep(self, schema: str, older_than_hours: float = 2.0) -> None:
         """Once per schema per process: drop preview clones that a killed or aborted run

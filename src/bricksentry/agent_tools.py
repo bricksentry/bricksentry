@@ -261,11 +261,13 @@ def safe_to_ship(
     safe_to_ship is true only for pass and warn. For needs_human, do not merge:
     open the PR with the report and request review from the listed owners. For
     block, stop and fix the issues in rule_hits. Never bypass needs_human or
-    block. Read-only.
+    block. A preview_write result goes stale when it is older than 30 minutes or
+    a table it read has changed since: then safe_to_ship is false and `stale`
+    says why; preview again. Read-only.
 
     Returns {assessment_id, safe_to_ship: bool, verdict, risk_tier, rule_hits:
-    [{rule, verdict, table, reason}], notify, next_step}, or {error} if the id
-    is unknown."""
+    [{rule, verdict, table, reason}], notify, next_step, stale (only when
+    stale)}, or {error} if the id is unknown."""
     s = get_sentry()
     a = s.get_assessment(assessment_id)
     if a is None:
@@ -273,7 +275,21 @@ def safe_to_ship(
     _gate(s, "safe_to_ship", [t.table for t in a.tables])
     v = a.verdict.value
     who = ", ".join(str(agent_view._plain(n)) for n in a.notify) or "a data owner"
-    if s.was_previewed(a.id):  # a direct write checked with preview_write
+    previewed = s.was_previewed(a.id)
+    stale = s.preview_freshness(a.id) if previewed and v in ("pass", "warn") else None
+    if stale:  # the verdict was right for the tables as they were, not as they are now
+        return {
+            "assessment_id": a.id,
+            "safe_to_ship": False,
+            "verdict": v,
+            "risk_tier": a.verdict.risk_tier,
+            "stale": stale,
+            "rule_hits": agent_view.scrub([h.to_dict() for h in a.hits], "rule_hits"),
+            "notify": [agent_view._plain(n) for n in a.notify],
+            "next_step": f"Do not run the write: {stale}. Call preview_write again with the exact statement, "
+                         "follow the new verdict, then run it unchanged.",
+        }
+    if previewed:  # a direct write checked with preview_write
         next_step = {
             "pass": "Proceed: run exactly the statement you previewed, unchanged.",
             "warn": "Proceed: run exactly the statement you previewed, unchanged, and tell the user the warnings.",

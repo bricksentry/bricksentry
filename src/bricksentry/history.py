@@ -98,6 +98,24 @@ def newer_table_changes(history: list[dict[str, Any]], version: int) -> list[dic
     return sorted(out, key=lambda h: h["version"])
 
 
+def vacuum_warning(history: list[dict[str, Any]], base_version: int, table: str = "the table") -> str | None:
+    """A warning when VACUUM ran after ``base_version``: it may have deleted the files that
+    version needs, and then ``RESTORE ... VERSION AS OF`` fails. None when it didn't run."""
+    runs = []
+    for h in history or []:
+        try:
+            v = int(h.get("version"))  # type: ignore[arg-type]
+        except Exception:
+            continue
+        if v > base_version and str(h.get("operation") or "").upper().startswith("VACUUM"):
+            runs.append(v)
+    if not runs:
+        return None
+    return (f"VACUUM ran on this table after v{base_version} (v{max(runs)}). If it removed the files of "
+            f"v{base_version}, this RESTORE fails; test it with SELECT COUNT(*) FROM {table} VERSION AS OF "
+            f"{base_version} before relying on it.")
+
+
 def rollback_warning(change: Change, max_listed: int = 3) -> str | None:
     """The warning to show next to the RESTORE when newer changes exist, else None."""
     if not change.newer:
@@ -303,6 +321,9 @@ def check_change(
     change.newer = newer_data_changes(latest, change.version)
     change.newer_other = newer_table_changes(latest, change.version)
     warning = rollback_warning(change)
+    vacuum = vacuum_warning(latest, change.base_version, db.qualified(table))
+    if vacuum:
+        warning = f"{warning} {vacuum}" if warning else vacuum
     undo = f"RESTORE TABLE {db.qualified(table)} TO VERSION AS OF {change.base_version}"
     for t in a.tables:
         t.rollback = undo
