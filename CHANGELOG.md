@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.43 (2026-12-10)
 
 From Anjireddy's adversarial round on 0.1.42 (see VALIDATION.md).
 
