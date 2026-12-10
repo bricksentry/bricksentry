@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+From Anjireddy's adversarial round on 0.1.42 (see VALIDATION.md).
+
+- **`safe_to_ship` no longer says "proceed" on a stale preview.** It read the stored verdict, so an agent using the MCP tools without the Claude Code hook could act on a preview made before the table changed. For a `preview_write` result it now applies the hook's checks: the preview is no older than `hook.max_age_minutes` (30), the target has had no data change since (OPTIMIZE and other maintenance commits don't count), and no table the statement reads has changed. If any fails, `safe_to_ship` is false, `stale` says why, and `next_step` says to preview again. The hook settings `check_version` and `check_sources` apply here too.
+- **Previews are recognised across processes.** `was_previewed` was kept in the memory of the running process, so after an MCP server restart `safe_to_ship` gave pull-request wording for a previewed write. It now reads the preview ledger.
+- **Sampled diffs say their counts are the sample's.** A diff with `sample_pct` now carries a note with a scaled estimate ("roughly 19,700 changed"), or, with `sample_guard` off and no changes found, says changes outside the sample can't be ruled out. The counts themselves are unchanged.
+- **The undo plan warns after VACUUM.** `check-last-change` now warns when VACUUM ran after the version its RESTORE goes back to, since the files that version needs may be gone, and gives a query to test it first.
+- **The hook says why it couldn't confirm.** When the hook can't reach Databricks to confirm the workspace or the table version, its question now includes the error, and says the hook signs in with the same profile or environment variables as the command line.
+
 ## 0.1.42 (2026-12-09)
 
 From Phani's 10-billion-row test on Databricks (see VALIDATION.md).

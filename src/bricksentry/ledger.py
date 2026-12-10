@@ -117,6 +117,16 @@ def entries() -> list[dict[str, Any]]:
     return out
 
 
+def find_by_id(assessment_id: str) -> dict[str, Any] | None:
+    """The newest preview entry recorded for this assessment id, or None."""
+    if not assessment_id:
+        return None
+    for d in reversed(entries()):
+        if d.get("id") == assessment_id:
+            return d
+    return None
+
+
 def find(fp: str, target: str, max_age_s: float, now: float | None = None) -> dict[str, Any] | None:
     """The newest preview of this exact statement on this table, no older than ``max_age_s``."""
     now = time.time() if now is None else now

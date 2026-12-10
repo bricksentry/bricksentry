@@ -34,6 +34,41 @@ Please share what you see, especially from other clouds, classic compute and big
 - Workspace specifics (warehouse IDs, job IDs, users, internal table names) are left out on purpose.
 - **Reproduce it yourself:** [`scripts/verify_databricks.py`](scripts/verify_databricks.py) runs six of these checks on your own workspace (duplicate keys from a MERGE, the same MERGE done right, money moved between rows, a control change, and expected row counts that don't match and do), then confirms the table it previewed against wasn't changed. It works in one scratch schema it creates and drops, prints no hosts, IDs or emails, and exits 0 when everything passes. Genie Code wrote it and ran it in the 0.1.38 enterprise round (6 of 6 and the production check, about 3 minutes); it's in the repository as it ran, apart from the notebook's `%python` line. Results from other workspaces and clouds are welcome as GitHub issues.
 
+## Adversarial and production-resilience round: Anjireddy on 0.1.42 (December 10, 2026)
+
+Anjireddy ran a final adversarial round on the released 0.1.42, as an independent consumer: installed from PyPI, no source changes, 15 scenarios chosen to find weaknesses rather than to pass. He wrote down the expected behaviour before each run, worked only in scratch schemas, got approval before the expensive and destructive steps (VACUUM, OPTIMIZE, killed processes, stopping the warehouse), and cleaned up afterwards. All bricksentry work ran on a Small serverless SQL warehouse. The two production-equivalent tables in his workspace (a 4.87-billion-row claims table and a 1.98-billion-row transactions table from earlier rounds) had byte-identical Delta histories before and after the round. Every source table used in a preview still had only its CREATE commit.
+
+| # | Scenario | Result | What happened |
+|---|---|---|---|
+| 1 | VACUUM after a preview | PASS, documented limitation | A kept preview clone survived a VACUUM of its source intact. The undo statement recorded earlier (RESTORE to an old version) then failed with Delta's clear retention error, not a wrong restore. `rollback_plan()` regenerates from the current version. |
+| 2 | OPTIMIZE and real commits after a preview | PASS, finding F1 | Re-running the preview diffed against the current state with exact counts. The old assessment still said `safe_to_ship: true`. |
+| 3 | Changes between hook approval and the write | PARTIAL | The hook denied never-previewed writes; expected-count checks caught each drift on re-preview (99, 100, 90, 70). The hook's allow path was never reached in his setup (see F7). |
+| 4 | View or SQL function redefined after a preview | PASS, documented limitation | Re-previews used the new definition (sum change 0.49% → 4.93%). A view as the target failed clearly. |
+| 5 | Warehouse stopped mid-preview | PASS | Clear "warehouse was stopped" error, no verdict, the clone dropped on the error path, the re-run passed (50.9 s). |
+| 6 | Killed process, orphaned clone | PASS | A SIGKILL left one clone; `bricksentry cleanup` listed and dropped exactly that one. |
+| 7 | Unity Catalog permissions changed after a preview | Documented limitation | Not reproducible with one identity: REVOKE on objects you own does nothing. Needs a second principal. |
+| 8 | Nondeterministic and dynamic SQL | PASS, documented limitation | Several statements, the wrong target, and comment and backtick smuggling were all refused (the target is read from the parsed SQL). `rand()` and `uuid()` writes failed on the clone, so they can't be previewed at all. Canary tables unchanged. |
+| 9 | 50 concurrent previews on 5 tables | PASS | 50 of 50, exact counts, 51 clones at the peak, sources untouched, 177 s. |
+| 10 | 500 million rows, exact | PASS | 50 changed, 20 added, 10 removed, all exact and unsampled; about 2 minutes for the three previews. |
+| 11 | Rare critical changes and sampling | PASS, finding F4 | With a 10% sample, 2 changed rows in 2 million were missed by the sample, and the sample guard re-ran the comparison on all rows: 2 changed, exact. A sampled 1% change showed 1,970 changed (the sample's count; about 20,000 in the whole table) with only `sampled_pct` to say so. |
+| 12 | Upgrade from 0.1.40 | PASS, finding F5 | A 0.1.40 config ran unchanged; assessments written by each version were read by the other. |
+| 13 | Wide tables, skew, NULLs, decimals, nested types | PASS | A 111-column table with DECIMAL(38,10), struct, array and map columns: exact counts throughout, including a no-op row correctly left out. A new duplicate key blocked; new NULL keys warned. Keys already duplicated or NULL in the original don't fire the rules. |
+| 14 | 30 minutes of continuous previews | PASS | 70 of 70, median 25.7 s and p95 27.0 s, flat from first to last; client memory 414.5 → 415.6 MB; about 2.4 KB of local records per preview; no leftover clones. |
+| 15 | Process killed after the clone write | PASS (process level) | Source unchanged; the identical re-run gave exact counts. Network-level fault injection wasn't possible in the session: not tested. |
+
+**His findings, checked against the code, and what changed in 0.1.43:**
+
+- **F1 (Medium): a stored PASS never went stale.** Confirmed: `safe_to_ship` read the stored verdict, so an agent using the MCP tools without the hook could act on a preview from before the table changed. Fixed in 0.1.43: for a preview, `safe_to_ship` now applies the hook's checks (preview age, a data change on the target, a changed source table) and returns `safe_to_ship: false` with the reason in `stale`.
+- **F2: "the hook doesn't check the table version."** Not what the code does: the hook compares the table's version with the one the preview ran against and denies a data change (covered by the unit tests). In this round the hook stopped one step earlier, asking because it couldn't sign in to confirm the workspace (F7), so the version check never ran. The real limit is the one the hook already documents: it narrows the gap between preview and write to the moment between its check and the write, and doesn't make them atomic. To be re-run with a hook that can sign in.
+- **F3: "the hook covers only two tool shapes."** By design and documented: it covers the `databricks` and `dbsqlcli` command lines, MCP tools whose names look like SQL tools, and any extra names under `hook.sql_tools`. Writing a `.sql` file or echoing SQL runs nothing, and `psql` isn't a Databricks client. SQL run from Python (`spark.sql`) is outside what a tool hook can see, which is why the README's advice is to give the agent's Databricks identity no write access to production.
+- **F4 (Low–Medium): sampled counts weren't labelled in the diff.** Fixed in 0.1.43: a sampled diff now carries a note that the counts are the sample's, with a scaled estimate, or, with the guard off and no changes found, that changes outside the sample can't be ruled out.
+- **F5 (Low): `was_previewed` false for a 0.1.40 preview.** Not an upgrade problem: `was_previewed` was kept in the memory of each running process, so it was false for any preview made by another process, of any version. The effect was wording: after an MCP server restart, `safe_to_ship` gave pull-request wording for a previewed write. Fixed in 0.1.43: it's read from the preview ledger.
+- **F6 (Low): VACUUM can break a recorded undo.** Fixed in 0.1.43: the undo plan from `check-last-change` warns when VACUUM ran after the version it restores to, with a query to test it first.
+- **F7 (Low): the hook asked every time, without saying why.** The hook couldn't sign in to Databricks from his notebook's subprocess, so it couldn't confirm the workspace and asked, which is the designed fail-safe. Fixed in 0.1.43: the reason now includes the error and says the hook needs to sign in with the same profile or environment variables as the command line.
+- F8 to F10 are documented behaviour: nondeterministic writes can't be previewed, the command line can't sign in from a notebook subprocess (use the Python API there), and the duplicate-key and NULL-key rules fire on what a change introduces.
+
+Cost: the billing tables hadn't caught up when he wrote the report, so no measured cost. About 158 previews at a median of 25.7 s, roughly 68 minutes of Small-warehouse time; his estimate is a few dollars. Still to do: permission changes with a second principal, and network-level interruption in an environment that can cut the network.
+
 ## Outside test at 10 billion rows: Phani's energy readings (December 9, 2026)
 
 Phani's next round, on 0.1.41 from PyPI: a synthetic energy and utilities table of exactly 10,000,000,000 rows (count verified) on a Medium SQL warehouse, with `timeout_s: 1800` and `sample_pct=1` (about 100 million rows in the sample). From his report:
@@ -484,6 +519,11 @@ the `RESTORE` and "failing this task so downstream tasks don't run".
 
 | Found in | Problem | Fixed in |
 |---|---|---|
+| Adversarial round on 0.1.42 | `safe_to_ship` said "proceed" on a preview whose table had changed since (the hook caught it, the MCP tool didn't) | 0.1.43 |
+| Adversarial round on 0.1.42 | Sampled row counts weren't labelled in the diff itself | 0.1.43 |
+| Adversarial round on 0.1.42 | After an MCP server restart, `safe_to_ship` didn't recognise earlier previews | 0.1.43 |
+| Adversarial round on 0.1.42 | The undo plan didn't warn when VACUUM ran after its restore point | 0.1.43 |
+| Adversarial round on 0.1.42 | The hook's "couldn't confirm" question didn't say why | 0.1.43 |
 | The Claude Code hook before 0.1.37 | A write sent as `--json @file`, with the file written in the same command, couldn't be matched to its preview, so the user was asked | 0.1.37 |
 | The Claude Code hook before 0.1.37 | A preview from an older bricksentry server (no ledger) never satisfied the hook, and the deny message didn't say why | 0.1.37 (message) |
 | Fifteen untested areas on 0.1.32 | A tag added after a long-running process's first check of a table was never seen (owners and tags cached for the process's life) | 0.1.33 |
@@ -531,6 +571,8 @@ The full list of changes is in [CHANGELOG.md](CHANGELOG.md).
   and workspaces with restricted system-table access.
 - Full (unsampled) comparisons above 10 billion rows, and very wide real-world tables at that size (the largest
   full comparison so far is the outside tester's 10-billion-row insert case, reached through the sample guard). See "What a check costs" in the README; for big tables use `sample_pct`.
+- Unity Catalog permission changes after a preview with a second principal, and network-level interruption
+  (the 0.1.42 adversarial round covered process kills and a stopped warehouse).
 - A full `databricks bundle deploy` of the job template in a fresh workspace, and the container image outside CI.
 
 If you can run the notebook in one of these setups, a [validation report](https://github.com/bricksentry/bricksentry/issues/new?template=validation_report.yml)
