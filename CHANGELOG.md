@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.44 (2026-12-12)
 
 From Deepak's independent review of 0.1.43 (see VALIDATION.md).
 
