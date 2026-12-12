@@ -260,6 +260,7 @@ class TableAssessment:
     column_tags: dict[str, dict[str, str]] = field(default_factory=dict)  # tags on this table's changed columns
     column_downstream: list[ColumnImpact] = field(default_factory=list)
     rollback_warning: str | None = None  # e.g. newer data changes that the RESTORE would also undo
+    lineage_note: str | None = None  # e.g. no lineage recorded at all, so "nothing downstream" proves little
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -277,6 +278,7 @@ class TableAssessment:
             "column_downstream": [c.to_dict() for c in self.column_downstream],
             "rollback": self.rollback,
             "rollback_warning": self.rollback_warning,
+            "lineage_note": self.lineage_note,
         }
 
     @classmethod
@@ -295,6 +297,7 @@ class TableAssessment:
             column_tags={k: dict(v) for k, v in (d.get("column_tags") or {}).items()},
             column_downstream=[ColumnImpact(**c) for c in d.get("column_downstream") or []],
             rollback_warning=d.get("rollback_warning"),
+            lineage_note=d.get("lineage_note"),
         )
 
 

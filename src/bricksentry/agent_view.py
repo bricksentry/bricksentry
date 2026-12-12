@@ -163,7 +163,7 @@ def _scrub_values(x: Any, key: str | None = None) -> Any:
         return out
     if isinstance(x, list):
         return [_scrub_values(v, key) for v in x]
-    if isinstance(x, str) and key in ("error", "notes", "reason", "summary", "rollback_warning"):
+    if isinstance(x, str) and key in ("error", "notes", "reason", "summary", "rollback_warning", "lineage_note"):
         return redact_values(x)
     return x
 

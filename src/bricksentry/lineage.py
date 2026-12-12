@@ -45,6 +45,12 @@ class LineageProvider(ABC):
         """Downstream columns fed by ``columns`` of ``table``, with their tags."""
         return []
 
+    def recorded(self, table: str) -> bool | None:
+        """Whether the lineage source has any record of ``table`` at all, upstream or downstream.
+        False tells "no lineage recorded" (a new workspace, or a table written outside Unity
+        Catalog) apart from "nothing downstream". None when unknown."""
+        return None
+
     def refresh(self) -> None:
         """Forget anything cached, so the next check reads owners and tags afresh.
         Called at the start of every check: a long-lived process (the MCP server)
@@ -234,6 +240,18 @@ class UnityCatalogLineage(LineageProvider):
         if self.exclude_dropped:
             out = [n for n in out if not (n.kind == "table" and self._exists.get(n.name.lower()) is False)]
         return out
+
+    def recorded(self, table: str) -> bool | None:
+        t = _lit(table.lower())
+        sql = (
+            f"SELECT 1 AS hit FROM {self.lineage_table} "
+            f"WHERE (lower(source_table_full_name) = {t} OR lower(target_table_full_name) = {t}) "
+            f"AND event_date >= {self.backend.days_ago(self.lookback_days)} LIMIT 1"
+        )
+        try:
+            return bool(self.backend.query(sql))
+        except Exception:
+            return None  # unknown; the downstream lookup itself already succeeded
 
     def owner_and_tags(self, table: str) -> tuple[str | None, dict[str, str]]:
         if table.lower() not in self._meta_cache:

@@ -34,6 +34,24 @@ Please share what you see, especially from other clouds, classic compute and big
 - Workspace specifics (warehouse IDs, job IDs, users, internal table names) are left out on purpose.
 - **Reproduce it yourself:** [`scripts/verify_databricks.py`](scripts/verify_databricks.py) runs six of these checks on your own workspace (duplicate keys from a MERGE, the same MERGE done right, money moved between rows, a control change, and expected row counts that don't match and do), then confirms the table it previewed against wasn't changed. It works in one scratch schema it creates and drops, prints no hosts, IDs or emails, and exits 0 when everything passes. Genie Code wrote it and ran it in the 0.1.38 enterprise round (6 of 6 and the production check, about 3 minutes); it's in the repository as it ran, apart from the notebook's `%python` line. Results from other workspaces and clouds are welcome as GitHub issues.
 
+## Independent review: Deepak on 0.1.43 (December 12, 2026)
+
+Deepak, a data engineer we hadn't been in touch with, tested 0.1.43 on his own and published the results on Medium: [I Tried to Break a Data Safety Tool on Databricks. Here's What Happened.](https://medium.com/@deepakjonnadula2406/i-tried-to-break-a-data-safety-tool-on-databricks-heres-what-happened-91e374997e30) He worked in three layers, with every expected answer from his own SQL or Python: bricksentry's test suite, black-box tests on a laptop with DuckDB, and live runs on a Databricks Premium trial on AWS (serverless compute, the Serverless Starter SQL warehouse). The figures below are his.
+
+| Layer | Result |
+|---|---|
+| bricksentry's own test suite | 558 of 558, 91% line coverage |
+| Black-box tests with DuckDB | 74 of 75 |
+| The validation notebook | 15 of 15, each scenario in about 15–25 s |
+| Live Databricks tests | 33 of 34 |
+
+Live highlights: a 20-million-row diff in about 15 s that caught a 0.000000001 change in a DOUBLE column (floats are compared exactly by default); a 5% sample of 50,000 rows with 3 hidden bad rows, where the sample guard re-ran on all rows and found all 3; 17 hostile statements sent to `preview_write` (DROP, TRUNCATE, VACUUM RETAIN 0 HOURS, RESTORE, GRANT, chained statements, writes to other tables, a target hidden in a comment), all refused or contained, with the production row count and Delta version unchanged after each; a preview deleting all APAC orders that reported 33,333 removed, matching his count; a landed MERGE that added 37 duplicate order IDs to a 100,000-row table, followed by OPTIMIZE, which `check-last-change` blocked with a RESTORE to version 0 (and, once a later good update was added, warned that the RESTORE would undo it too); and a masked column with 100 doubled amounts and a row filter hiding 1,000 removed rows, both `needs_human`.
+
+His two misses, neither a wrong number:
+
+- **Empty lineage looked the same as "nothing downstream."** In his new workspace `system.access.table_lineage` had no rows yet, so a certified table he built downstream wasn't found after 8 minutes. A *failed* lineage lookup already fires `lineage-unavailable`; an *empty* one said "nothing downstream found". Fixed for 0.1.44: when Unity Catalog has no lineage recorded for the table at all, the assessment says so in `lineage_note` and the summary, and suggests listing dependents in `bricksentry.yml`.
+- **Emptying a table is `needs_human`, not `block`, under the default policy.** By design: only duplicate keys block by default, and `needs_human` already stops an agent. The built-in templates ask a human for row loss too. Teams that want a block can add a rule to their policy, for example `{name: mass-delete, when: {removed_pct_gt: 50}, then: block}`.
+
 ## Adversarial and production-resilience round: Anjireddy on 0.1.42 (December 10, 2026)
 
 Anjireddy ran a final adversarial round on the released 0.1.42, as an independent consumer: installed from PyPI, no source changes, 15 scenarios chosen to find weaknesses rather than to pass. He wrote down the expected behaviour before each run, worked only in scratch schemas, got approval before the expensive and destructive steps (VACUUM, OPTIMIZE, killed processes, stopping the warehouse), and cleaned up afterwards. All bricksentry work ran on a Small serverless SQL warehouse. The two production-equivalent tables in his workspace (a 4.87-billion-row claims table and a 1.98-billion-row transactions table from earlier rounds) had byte-identical Delta histories before and after the round. Every source table used in a preview still had only its CREATE commit.
@@ -519,6 +537,7 @@ the `RESTORE` and "failing this task so downstream tasks don't run".
 
 | Found in | Problem | Fixed in |
 |---|---|---|
+| Independent review of 0.1.43 | When Unity Catalog had no lineage recorded for a table, the assessment said "nothing downstream" with no hint that nothing had been recorded | 0.1.44 |
 | Adversarial round on 0.1.42 | `safe_to_ship` said "proceed" on a preview whose table had changed since (the hook caught it, the MCP tool didn't) | 0.1.43 |
 | Adversarial round on 0.1.42 | Sampled row counts weren't labelled in the diff itself | 0.1.43 |
 | Adversarial round on 0.1.42 | After an MCP server restart, `safe_to_ship` didn't recognise earlier previews | 0.1.43 |
