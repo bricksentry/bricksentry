@@ -119,6 +119,15 @@ class Bricksentry:
             except Exception as e:  # e.g. no SELECT on system.access.table_lineage
                 nodes = []
                 lineage_err = _first_line(e)
+            lineage_note: str | None = None
+            if not lineage_err and not nodes and self.lineage.recorded(table) is False:
+                days = int(self.config.lineage.get("lookback_days", 90))
+                lineage_note = (
+                    f"Unity Catalog has no lineage recorded for {table} in the last {days} days, so "
+                    "\"nothing downstream\" may just mean nothing was recorded (a new workspace, or a table "
+                    "written outside Unity Catalog). If it has dependents, list them under lineage: in "
+                    "bricksentry.yml (type: static)."
+                )
             owner, tags = self.lineage.owner_and_tags(table)
             measures = self.config.spec(table).measures
             cols, col_note = self._column_context(table, diff)
@@ -127,7 +136,7 @@ class Bricksentry:
             )
             summary = (explain_diff(diff, measures) if diff else f"{table}: diff unavailable ({err}).") + " " + (
                 f"{table}: blast radius unknown, lineage lookup failed ({lineage_err})."
-                if lineage_err else explain_impact(table, nodes)
+                if lineage_err else (lineage_note or explain_impact(table, nodes))
             ) + explain_columns(cols, col_note)
             ta = TableAssessment(
                 table=table,
@@ -142,6 +151,7 @@ class Bricksentry:
                 changed_columns=cols.changed,
                 column_tags={c: cols.tags[c] for c in cols.changed if cols.tags.get(c)},
                 column_downstream=cols.downstream,
+                lineage_note=lineage_note,
             )
             results.append(ta)
             if verdict.rank >= self.policy.notify_on.rank:

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+From Deepak's independent review of 0.1.43 (see VALIDATION.md).
+
+- **An empty lineage result says so.** In a new workspace, or for a table written outside Unity Catalog, `system.access.table_lineage` can have no rows for the table at all, and the assessment said "nothing downstream found", which looked the same as a table nothing reads. Now, when the downstream walk finds nothing and Unity Catalog has no lineage recorded for the table (upstream or downstream) within `lookback_days`, the assessment's summary and its new `lineage_note` field say so and suggest listing dependents in `bricksentry.yml`. One extra small query, only when nothing downstream was found. A note only: the verdict doesn't change.
+
 ## 0.1.43 (2026-12-10)
 
 From Anjireddy's adversarial round on 0.1.42 (see VALIDATION.md).
