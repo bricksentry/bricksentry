@@ -25,6 +25,7 @@ _WRITE_RE = re.compile(
     r"CREATE\s+OR\s+REPLACE\s+TABLE|REPLACE\s+TABLE)\s+(?P<target>[`\"\w.\-]+)",
     re.IGNORECASE,
 )
+_TIME_TRAVEL = r"\s+(?:VERSION|TIMESTAMP)\s+AS\s+OF\b"
 _FORBIDDEN_RE = re.compile(r"\b(DROP|TRUNCATE|GRANT|REVOKE|ALTER|VACUUM|RESTORE)\b", re.IGNORECASE)
 
 
@@ -190,6 +191,10 @@ def rewrite_for_preview(sql: str, target: str, clone: str, quote) -> str:
             raise PreviewGuardError(_refusal(forbidden.group(1)))
 
     clone_q = ".".join(quote(p) for p in clone.split("."))
+    # A read of the target's own history (`target VERSION AS OF 3`, as in a rollback) stays on the
+    # production table: it's read-only, and the clone has no such version.
+    target_q = ".".join(quote(p) for p in target.split("."))
+    body, _ = _sub_in_code(re.compile(re.escape(PLACEHOLDER) + rf"(?={_TIME_TRAVEL})", re.IGNORECASE), target_q, body)
     if PLACEHOLDER in body:
         out, n = _sub_in_code(re.compile(re.escape(PLACEHOLDER)), clone_q, body)
         if n == 0:
@@ -199,7 +204,8 @@ def rewrite_for_preview(sql: str, target: str, clone: str, quote) -> str:
             )
     else:
         parts = [re.escape(p) for p in target.split(".")]
-        pattern = r"(?<![\w.])" + r"\.".join(rf"[`\"]?{p}[`\"]?" for p in parts) + r"(?![\w])"
+        pattern = (r"(?<![\w.])" + r"\.".join(rf"[`\"]?{p}[`\"]?" for p in parts)
+                   + rf"(?![\w`\"])(?!{_TIME_TRAVEL})")
         out, n = _sub_in_code(re.compile(pattern, re.IGNORECASE), clone_q, body)
         if n == 0:
             raise PreviewGuardError(
@@ -213,7 +219,8 @@ def rewrite_for_preview(sql: str, target: str, clone: str, quote) -> str:
     if _strip_quotes(m.group("target")) != _strip_quotes(clone):
         raise PreviewGuardError(f"The write target must be {target}; got {m.group('target')}")
 
-    leftover = re.compile(r"(?<![\w.])" + re.escape(_strip_quotes(target)) + r"(?![\w])")
+    leftover = re.compile(r"(?<![\w.])" + re.escape(_strip_quotes(target)) + rf"(?![\w])(?!{_TIME_TRAVEL})",
+                          re.IGNORECASE)
     if any(leftover.search(_strip_quotes(code)) for code in _masked(out)):
         raise PreviewGuardError("Production table name still present after rewrite; refusing to run")
     return out
