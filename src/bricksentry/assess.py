@@ -353,7 +353,7 @@ class Bricksentry:
             return
         from datetime import timedelta
 
-        from bricksentry.history import _ts
+        from bricksentry.history import _ts, is_data_op
 
         try:
             hist = [h for h in self.backend.history(target, 100) if h.get("version") is not None]
@@ -390,13 +390,14 @@ class Bricksentry:
         pct = 100.0 * (rows_then - rows_after) / rows_then
         if pct <= budget["max_pct"]:
             return
+        writes = sum(1 for h in hist if base_v < int(h["version"]) <= cur_v and is_data_op(h.get("operation")))
         v = Verdict(budget["verdict"])
         hours = f"{budget['window_hours']:g}"
         t = assessment.tables[0]
         t.hits.append(RuleHit(
             "removal-budget", v, t.table,
             f"with this change {target} has {pct:.1f}% fewer rows than {hours} h ago ({rows_then:,} at version "
-            f"{base_v} -> {rows_after:,}), over {cur_v - base_v} earlier write(s) and this one; the budget is "
+            f"{base_v} -> {rows_after:,}), over {writes} earlier write(s) and this one; the budget is "
             f"{budget['max_pct']:g}% (removal_budget in bricksentry.yml)"))
         t.verdict = Verdict.worst([t.verdict, v])
         assessment.verdict = Verdict.worst([x.verdict for x in assessment.tables])
