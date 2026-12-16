@@ -42,7 +42,7 @@ DEFAULT_CONFIG_NAMES = ("bricksentry.yml", "bricksentry.yaml", ".bricksentry.yml
 TOP_LEVEL_KEYS = {
     "backend", "sandbox_schema", "candidate_pattern", "sample_pct", "sample_guard",
     "assessment_store", "max_samples", "lineage", "tables", "policy", "notify", "agent_tables", "float_tolerance",
-    "hook", "expect_mismatch",
+    "hook", "expect_mismatch", "removal_budget",
 }
 TABLE_KEYS = {"keys", "key", "segment_by", "paths", "candidate", "measures"}
 HOOK_KEYS = {"enabled", "max_age_minutes", "check_version", "check_identity", "sql_tools"}
@@ -87,6 +87,28 @@ def _unknown(where: str, given: Any, known: set[str]) -> list[str]:
         near = difflib.get_close_matches(str(k), sorted(known), n=1, cutoff=0.6)
         out.append(f"{where}: unknown key {k!r} is ignored" + (f" (did you mean {near[0]!r}?)" if near else ""))
     return out
+
+
+def _removal_budget(v: Any) -> dict[str, Any] | None:
+    """``removal_budget``: how many rows a table may lose across several writes in a time window.
+    Default ``{window_hours: 24, max_pct: 5, verdict: needs_human}``; ``false`` turns it off."""
+    if v is False:
+        return None
+    d = {"window_hours": 24.0, "max_pct": 5.0, "verdict": "needs_human"}
+    if isinstance(v, dict):
+        unknown = set(v) - set(d)
+        if unknown:
+            raise ValueError(f"removal_budget: unknown key(s) {sorted(unknown)}; use window_hours, max_pct, verdict")
+        d.update({k: x for k, x in v.items() if x is not None})
+    elif v not in (None, True):
+        raise ValueError(f"removal_budget must be a mapping or false, got {v!r}")
+    d["window_hours"], d["max_pct"] = float(d["window_hours"]), float(d["max_pct"])
+    if d["window_hours"] <= 0 or d["max_pct"] < 0:
+        raise ValueError("removal_budget: window_hours must be > 0 and max_pct >= 0")
+    if str(d["verdict"]).strip().lower() not in ("warn", "needs_human", "block"):
+        raise ValueError(f"removal_budget: verdict must be warn, needs_human or block, got {d['verdict']!r}")
+    d["verdict"] = str(d["verdict"]).strip().lower()
+    return d
 
 
 def _expect_mismatch(v: Any) -> str:
@@ -175,6 +197,8 @@ class Config:
     float_tolerance: float | None = None  # opt-in relative tolerance for FLOAT/DOUBLE compares
     hook: dict[str, Any] = field(default_factory=dict)  # Claude Code hook settings (see bricksentry.hook)
     expect_mismatch: str = "needs_human"  # verdict when preview_write(expect=...) finds other row counts
+    # rows a table may lose across writes in a window (see _removal_budget); None = off
+    removal_budget: dict[str, Any] | None = field(default_factory=lambda: _removal_budget(None))
     root: Path = field(default_factory=Path.cwd)
     warnings: list[str] = field(default_factory=list)
 
@@ -222,6 +246,7 @@ class Config:
             float_tolerance=_tolerance(data.get("float_tolerance")),
             hook=dict(data.get("hook") or {}),
             expect_mismatch=_expect_mismatch(data.get("expect_mismatch")),
+            removal_budget=_removal_budget(data.get("removal_budget")),
             root=root,
             warnings=config_warnings(data),
         )
