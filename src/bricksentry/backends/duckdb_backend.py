@@ -54,9 +54,12 @@ class DuckDBBackend(Backend):
             return f"CAST({expr} AS VARCHAR)"
         return expr
 
-    def sample_predicate(self, keys: list[str], pct: float, alias: str | None = None) -> str:
+    def sample_predicate(self, keys: list[str], pct: float, alias: str | None = None,
+                         salt: int | None = None) -> str:
         pre = f"{alias}." if alias else ""
         cols = ", ".join(f"{pre}{self.quote(k)}" for k in keys)
+        if salt is not None:
+            cols = f"{int(salt)}, {cols}"
         return f"(hash({cols}) % 10000) < {int(pct * 100)}"
 
     def days_ago(self, days: int) -> str:

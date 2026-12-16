@@ -126,8 +126,10 @@ class Backend(ABC):
         return "STRING"
 
     @abstractmethod
-    def sample_predicate(self, keys: list[str], pct: float, alias: str | None = None) -> str:
-        """Deterministic hash sample on the key columns, identical on both sides."""
+    def sample_predicate(self, keys: list[str], pct: float, alias: str | None = None,
+                         salt: int | None = None) -> str:
+        """Hash sample on the key columns, identical on both sides. With ``salt``, the hash
+        includes that number, so which keys fall in the sample can't be predicted without it."""
 
     def row_checksum(self, columns: list[str], types: dict[str, str] | None = None) -> str | None:
         """SQL aggregate: an order-independent checksum over ``columns`` for every row.

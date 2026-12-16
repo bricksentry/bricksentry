@@ -20,7 +20,8 @@ import uuid
 PLACEHOLDER = "{{target}}"
 
 _WRITE_RE = re.compile(
-    r"^\s*(?:INSERT\s+(?:INTO|OVERWRITE)(?:\s+TABLE)?|MERGE\s+INTO|UPDATE|DELETE\s+FROM|"
+    r"^\s*(?:INSERT\s+(?:WITH\s+SCHEMA\s+EVOLUTION\s+)?(?:INTO|OVERWRITE)(?:\s+TABLE)?|"
+    r"MERGE\s+(?:WITH\s+SCHEMA\s+EVOLUTION\s+)?INTO|UPDATE|DELETE\s+FROM|"
     r"CREATE\s+OR\s+REPLACE\s+TABLE|REPLACE\s+TABLE)\s+(?P<target>[`\"\w.\-]+)",
     re.IGNORECASE,
 )

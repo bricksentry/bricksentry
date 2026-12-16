@@ -50,3 +50,10 @@ def config():
 @pytest.fixture
 def sentry(backend, config):
     return Sentry(config, backend=backend)
+
+
+@pytest.fixture(autouse=True)
+def _fixed_sample(monkeypatch):
+    """Sampled diffs use the unsalted hash in tests, so a test can pick rows outside the sample.
+    Production salts every sampled diff (see test_0145.py for the salted path)."""
+    monkeypatch.setattr("bricksentry.diff._new_sample_salt", lambda: None)
