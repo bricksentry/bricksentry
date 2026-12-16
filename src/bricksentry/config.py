@@ -44,7 +44,7 @@ TOP_LEVEL_KEYS = {
     "assessment_store", "max_samples", "lineage", "tables", "policy", "notify", "agent_tables", "float_tolerance",
     "hook", "expect_mismatch", "removal_budget",
 }
-TABLE_KEYS = {"keys", "key", "segment_by", "paths", "candidate", "measures"}
+TABLE_KEYS = {"keys", "key", "segment_by", "paths", "candidate", "measures", "removal_budget"}
 HOOK_KEYS = {"enabled", "max_age_minutes", "check_version", "check_identity", "sql_tools"}
 NOTIFY_KEYS = {"on", "slack_webhook", "teams_webhook", "mentions", "run_url"}
 LINEAGE_KEYS = {
@@ -109,6 +109,22 @@ def _removal_budget(v: Any) -> dict[str, Any] | None:
         raise ValueError(f"removal_budget: verdict must be warn, needs_human or block, got {d['verdict']!r}")
     d["verdict"] = str(d["verdict"]).strip().lower()
     return d
+
+
+def _table_budget(name: str, spec: dict[str, Any], top: Any) -> dict[str, Any] | bool | None:
+    """``tables.<name>.removal_budget``: settings it leaves out come from the top-level budget."""
+    if "removal_budget" not in spec:
+        return None
+    v = spec["removal_budget"]
+    if v is False:
+        return False
+    if v not in (None, True) and not isinstance(v, dict):
+        raise ValueError(f"tables.{name}.removal_budget must be a mapping or false, got {v!r}")
+    base = dict(top) if isinstance(top, dict) else {}
+    try:
+        return _removal_budget(dict(base, **(v if isinstance(v, dict) else {})))
+    except ValueError as e:
+        raise ValueError(f"tables.{name}.{e}") from None
 
 
 def _expect_mismatch(v: Any) -> str:
@@ -178,6 +194,8 @@ class TableSpec:
     paths: list[str] = field(default_factory=list)
     candidate: str | None = None  # explicit candidate table, overrides candidate_pattern
     measures: list[str] | str | None = None  # columns whose totals matter; "all" for every numeric column
+    # this table's own removal budget: None = use the top-level one, False = off for this table
+    removal_budget: dict[str, Any] | bool | None = None
 
 
 @dataclass
@@ -221,6 +239,7 @@ class Config:
                 paths=list(spec.get("paths") or []),
                 candidate=spec.get("candidate"),
                 measures=_measures(spec.get("measures")),
+                removal_budget=_table_budget(name, spec, data.get("removal_budget")),
             )
         policy = data.get("policy")
         if isinstance(policy, str):
@@ -292,6 +311,13 @@ class Config:
             v = os.environ.get("BRICKSENTRY_STORE") or "~/.bricksentry/assessments"
         p = Path(str(v)).expanduser()
         return p if p.is_absolute() else (self.root / p)
+
+    def budget_for(self, table: str) -> dict[str, Any] | None:
+        """The removal budget for ``table``: its own, else the top-level one. None = off."""
+        spec = self.tables.get(table)
+        if spec is not None and spec.removal_budget is not None:
+            return spec.removal_budget or None
+        return self.removal_budget
 
     def spec(self, table: str) -> TableSpec:
         if table in self.tables:

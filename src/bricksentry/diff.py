@@ -819,6 +819,23 @@ def _is_string(type_name: str) -> bool:
 _EXACT_INT = {"tinyint": 0, "smallint": 0, "int": 0, "integer": 0, "bigint": 0, "long": 0, "short": 0, "byte": 0,
               "int1": 0, "int2": 0, "int4": 0, "int8": 0, "utinyint": 0, "usmallint": 0, "uinteger": 0,
               "ubigint": 0, "hugeint": 0}
+# digits before the point each integer type can hold
+_INT_DIGITS = {"tinyint": 3, "byte": 3, "int1": 3, "utinyint": 3, "smallint": 5, "short": 5, "int2": 5,
+               "usmallint": 5, "int": 10, "integer": 10, "int4": 10, "uinteger": 10, "bigint": 19, "long": 19,
+               "int8": 19, "ubigint": 20, "hugeint": 39}
+
+
+def _int_digits(type_name: str) -> int | None:
+    """Digits before the point for an exact number type, None if it isn't one."""
+    t = type_name.lower().strip()
+    if t in _INT_DIGITS:
+        return _INT_DIGITS[t]
+    m = re.match(r"^(?:decimal|numeric|dec)\s*(?:\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\))?$", t)
+    if m:
+        if not m.group(1):
+            return 15  # DuckDB's bare DECIMAL is (18,3)
+        return int(m.group(1)) - int(m.group(2) or 0)
+    return None
 
 
 def _number_scale(type_name: str) -> int | None:
@@ -837,7 +854,14 @@ def _common_number_type(a: str, b: str) -> str | None:
     sa, sb = _number_scale(a), _number_scale(b)
     fa, fb = _is_float(a), _is_float(b)
     if sa is not None and sb is not None:
-        return f"DECIMAL(38,{min(max(sa, sb), 18)})"
+        # DECIMAL holds 38 digits in all. Keep every digit before the point and the larger scale
+        # (capped at 18); when both don't fit (DECIMAL(38,0) -> DECIMAL(38,18)), compare as text,
+        # which may report a value as changed but never misses one, rather than overflow.
+        scale = min(max(sa, sb), 18)
+        whole = max(_int_digits(a) or 0, _int_digits(b) or 0)
+        if whole + scale > 38:
+            return None
+        return f"DECIMAL(38,{scale})"
     if (sa is not None or fa) and (sb is not None or fb):
         return "DOUBLE"
     return None
