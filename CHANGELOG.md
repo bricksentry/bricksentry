@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.47 (2026-12-16)
 
 From an adversarial review of 0.1.46 (about 90 new attack cases, now in `tests/test_0147.py`).
 
