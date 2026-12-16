@@ -129,6 +129,10 @@ class TableDiff:
     # candidate -> number of duplicated values. Catches a key chosen too wide, e.g. (order_id,
     # region) when order_id alone identifies a row.
     key_column_duplicates: dict[str, int] = field(default_factory=dict)
+    # Keys the change added that match an existing key once case, surrounding spaces, invisible
+    # characters and Unicode form are ignored ("C001" vs "c001 "), and a few such pairs.
+    near_duplicate_keys: int = 0
+    near_duplicate_examples: list[dict[str, Any]] = field(default_factory=list)
 
     def _pct(self, n: int) -> float:
         denom = max(self.base_rows, 1)

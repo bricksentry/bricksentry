@@ -23,6 +23,7 @@ _CORE = [
     {"name": "duplicate-keys", "when": {"duplicate_keys": True}, "then": "block"},
     {"name": "key-column-duplicates", "when": {"key_column_duplicates": True}, "then": "needs_human"},
     {"name": "null-keys", "when": {"null_keys": True}, "then": "warn"},
+    {"name": "near-duplicate-keys", "when": {"near_duplicate_keys": True}, "then": "warn"},
     {"name": "dropped-column", "when": {"column_removed": True}, "then": "needs_human"},
     {"name": "type-change", "when": {"column_type_changed": True}, "then": "warn"},
 ]
@@ -45,6 +46,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
                 {"name": "duplicate-keys", "when": {"duplicate_keys": True}, "then": "block"},
                 {"name": "key-column-duplicates", "when": {"key_column_duplicates": True}, "then": "block"},
                 {"name": "null-keys", "when": {"null_keys": True}, "then": "needs_human"},
+                {"name": "near-duplicate-keys", "when": {"near_duplicate_keys": True}, "then": "needs_human"},
                 {"name": "dropped-column", "when": {"column_removed": True}, "then": "block"},
                 {"name": "type-change", "when": {"column_type_changed": True}, "then": "needs_human"},
                 {"name": "row-loss", "when": {"removed_pct_gt": 0.1}, "then": "needs_human"},
@@ -70,6 +72,7 @@ TEMPLATES: dict[str, dict[str, Any]] = {
                 {"name": "key-column-duplicates", "when": {"key_column_duplicates": True}, "then": "block"},
                 {"name": "dropped-column", "when": {"column_removed": True}, "then": "block"},
                 {"name": "null-keys", "when": {"null_keys": True}, "then": "needs_human"},
+                {"name": "near-duplicate-keys", "when": {"near_duplicate_keys": True}, "then": "needs_human"},
                 {"name": "type-change", "when": {"column_type_changed": True}, "then": "needs_human"},
                 {"name": "row-loss", "when": {"removed_pct_gt": 0.1}, "then": "needs_human"},
                 {"name": "row-count-drop", "when": {"row_count_drop_pct_gt": 0.1}, "then": "needs_human"},

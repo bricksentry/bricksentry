@@ -60,6 +60,7 @@ DEFAULT_POLICY: dict[str, Any] = {
         {"name": "duplicate-keys", "when": {"duplicate_keys": True}, "then": "block"},
         {"name": "key-column-duplicates", "when": {"key_column_duplicates": True}, "then": "needs_human"},
         {"name": "null-keys", "when": {"null_keys": True}, "then": "warn"},
+        {"name": "near-duplicate-keys", "when": {"near_duplicate_keys": True}, "then": "warn"},
         {"name": "dropped-column", "when": {"column_removed": True}, "then": "needs_human"},
         {"name": "type-change", "when": {"column_type_changed": True}, "then": "warn"},
         {"name": "certified-downstream", "when": {"downstream_tag": "certified", "any_change": True}, "then": "needs_human"},
@@ -77,7 +78,7 @@ KNOWN_CONDITIONS = {
     "table", "tag", "downstream_tag", "downstream_kind", "downstream_count_gt",
     "removed_pct_gt", "added_pct_gt", "changed_pct_gt", "row_count_change_pct_gt",
     "row_count_drop_pct_gt", "column_removed", "column_type_changed", "column_added",
-    "duplicate_keys", "key_column_duplicates", "null_keys", "column", "sum_change_pct_gt", "null_increase_gt",
+    "duplicate_keys", "key_column_duplicates", "near_duplicate_keys", "null_keys", "column", "sum_change_pct_gt", "null_increase_gt",
     "any_change", "diff_error", "lineage_error",
     "changed_column", "changed_column_tag", "downstream_column_tag", "offsetting_change",
 }
@@ -313,6 +314,16 @@ def _match(
                 cols = ", ".join(f"{c} ({n} duplicated value(s))" for c, n in sorted(diff.key_column_duplicates.items()))
                 reasons.append(f"key column(s) unique before the change now repeat: {cols}; "
                                f"the key given was ({', '.join(diff.keys)})")
+            continue
+        if cond == "near_duplicate_keys":
+            hit = diff.near_duplicate_keys > 0
+            if hit != bool(val):
+                return False, ""
+            if hit:
+                ex = diff.near_duplicate_examples[:3]
+                shown = "; ".join(", ".join(f"{k}={v!r}" for k, v in e.items()) for e in ex)
+                reasons.append(f"{diff.near_duplicate_keys} added key(s) match an existing key apart from case, "
+                               f"spaces, invisible characters or Unicode form" + (f" ({shown})" if shown else ""))
             continue
         if cond == "null_keys":
             new_nulls = diff.null_keys_candidate > diff.null_keys_base

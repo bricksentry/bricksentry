@@ -166,3 +166,179 @@ def test_ledger_keeps_schema_evolution_apart():
     m1 = ledger.fingerprint("MERGE WITH SCHEMA EVOLUTION INTO t USING s ON t.id = s.id WHEN MATCHED THEN DELETE")
     m2 = ledger.fingerprint("MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN DELETE")
     assert m1 and m2 and m1 != m2
+
+
+# --- a retyped key column (issue #19, item 3) ------------------------------------------------
+
+@pytest.fixture
+def trips(backend):
+    backend.execute("CREATE SCHEMA nyc; CREATE TABLE nyc.trips AS SELECT DATE '2016-01-01' + i::INT AS trip_date, "
+                    "i AS trips FROM range(0, 100) r(i)")
+    return backend
+
+
+def test_retyped_key_is_compared_as_text(trips):
+    trips.execute("CREATE TABLE nyc.trips_ci AS SELECT strftime(trip_date, '%d/%m/%Y') AS trip_date, trips "
+                  "FROM nyc.trips")
+    d = diff_tables(trips, "nyc.trips", "nyc.trips_ci", ["trip_date"])
+    assert d.error is None and "trip_date" in d.schema.type_changed
+    assert (d.added_rows, d.removed_rows, d.changed_rows) == (100, 100, 0)
+    assert any("compared as text" in n for n in d.notes)
+
+
+def test_retyped_key_with_the_same_text_matches(trips):
+    trips.execute("CREATE TABLE nyc.trips_ci AS SELECT CAST(trip_date AS VARCHAR) AS trip_date, trips FROM nyc.trips")
+    d = diff_tables(trips, "nyc.trips", "nyc.trips_ci", ["trip_date"])
+    assert (d.added_rows, d.removed_rows, d.changed_rows) == (0, 0, 0)
+
+
+def test_retyped_key_sampled(trips):
+    trips.execute("CREATE TABLE nyc.trips_ci AS SELECT CAST(trip_date AS VARCHAR) AS trip_date, trips + 1 AS trips "
+                  "FROM nyc.trips")
+    d = diff_tables(trips, "nyc.trips", "nyc.trips_ci", ["trip_date"], sample_pct=50)
+    assert d.removed_rows == 0 and d.added_rows == 0 and d.changed_rows > 0
+
+
+# --- a floating-point key column (issue #19, item 1) -----------------------------------------
+
+def test_float_key_gets_a_note(backend):
+    backend.execute("CREATE TABLE sales_ci.orders AS SELECT * FROM sales.orders")
+    d = diff_tables(backend, "sales.orders", "sales_ci.orders", ["order_id", "amount"])
+    assert any("amount are floating-point" in n and "float_tolerance" in n for n in d.notes)
+    d = diff_tables(backend, "sales.orders", "sales_ci.orders", ["order_id"])
+    assert not any("floating-point" in n for n in d.notes)
+
+
+# --- near-duplicate keys (issue #18) ---------------------------------------------------------
+
+NFC = "CAFÉ-01"
+NFD = "CAFÉ-01"
+
+
+@pytest.fixture
+def customers(backend):
+    backend.execute("CREATE SCHEMA crm")
+    backend.execute("CREATE TABLE crm.customers (customer_id VARCHAR, name VARCHAR)")
+    backend.execute("INSERT INTO crm.customers SELECT 'C' || lpad(CAST(i AS VARCHAR), 3, '0'), 'n' FROM range(1, 51) r(i)")
+    backend.execute(f"INSERT INTO crm.customers VALUES ('{NFC}', 'cafe')")
+    return backend
+
+
+def _near(backend, extra_rows: list[str], **kw):
+    backend.execute("CREATE OR REPLACE TABLE crm.customers_ci AS SELECT * FROM crm.customers")
+    for v in extra_rows:
+        backend.execute("INSERT INTO crm.customers_ci VALUES ('" + v.replace("'", "''") + "', 'x')")
+    return diff_tables(backend, "crm.customers", "crm.customers_ci", ["customer_id"], **kw)
+
+
+def test_near_duplicates_found(customers):
+    d = _near(customers, ["c001 ", "C001​", NFD, "C999"])
+    assert d.added_rows == 4 and d.duplicate_keys_candidate == 0
+    assert d.near_duplicate_keys == 3
+    found = {e["customer_id"] for e in d.near_duplicate_examples}
+    assert found == {"c001 ", "C001​", NFD}
+
+
+def test_no_near_duplicates_for_genuinely_new_keys(customers):
+    d = _near(customers, ["C051", "C052"])
+    assert d.near_duplicate_keys == 0 and d.near_duplicate_examples == []
+
+
+def test_near_duplicates_policy(customers):
+    from bricksentry import Config
+
+    customers.execute("CREATE OR REPLACE TABLE crm.customers_ci AS SELECT * FROM crm.customers "
+                      "UNION ALL SELECT 'c001 ', 'x'")
+    config = Config.from_dict({"assessment_store": False, "lineage": {"type": "static", "edges": {}},
+                               "tables": {"crm.customers": {"keys": ["customer_id"]}}})
+    a = Sentry(config, backend=customers).assess(["crm.customers"],
+                                                 candidates={"crm.customers": "crm.customers_ci"})
+    hit = [h for h in a.hits if h.rule == "near-duplicate-keys"]
+    assert hit and hit[0].verdict.value == "warn" and "c001 " in hit[0].reason
+
+
+def test_near_duplicates_with_a_sample_look_at_the_whole_base(customers):
+    d = _near(customers, ["c001 "] + [f"N{i:03d}" for i in range(200)], sample_pct=100)
+    assert d.near_duplicate_keys == 1
+
+
+def test_numeric_keys_skip_the_check(backend):
+    backend.execute("CREATE TABLE sales_ci.orders AS SELECT * FROM sales.orders UNION ALL SELECT 5000, 'EMEA', 1, 'ok'")
+    d = diff_tables(backend, "sales.orders", "sales_ci.orders", ["order_id"])
+    assert d.added_rows == 1 and d.near_duplicate_keys == 0
+
+
+def test_near_duplicates_survive_to_dict(customers):
+    from bricksentry.models import TableDiff
+
+    d = _near(customers, ["c001 "])
+    back = TableDiff.from_dict(d.to_dict())
+    assert back.near_duplicate_keys == 1 and back.near_duplicate_examples == d.near_duplicate_examples
+
+
+# --- check-last-change --since and versions in between (private report) -------------------------
+
+from bricksentry.backends.duckdb_backend import DuckDBBackend  # noqa: E402
+from bricksentry.config import Config  # noqa: E402
+from bricksentry.history import check_change  # noqa: E402
+
+RUN_HISTORY = [
+    {"version": 2, "timestamp": "2026-12-15 10:02:00", "operation": "WRITE"},
+    {"version": 1, "timestamp": "2026-12-15 10:01:00", "operation": "WRITE"},
+    {"version": 0, "timestamp": "2026-12-01 09:00:00", "operation": "CREATE TABLE"},
+]
+
+
+class Delta(DuckDBBackend):
+    """Version N of `t` is table `t_vN`; reads at a version go there too."""
+
+    supports_time_travel = True
+
+    def __init__(self, v1_dupes: bool = True):
+        super().__init__()
+        self.execute("CREATE SCHEMA sales; "
+                     "CREATE TABLE sales.orders_v0 AS SELECT i AS order_id, i * 1.5 AS amount FROM range(1, 1001) t(i);")
+        extra = " UNION ALL SELECT * FROM sales.orders_v0 WHERE order_id <= 50" if v1_dupes else ""
+        self.execute(f"CREATE TABLE sales.orders_v1 AS SELECT * FROM sales.orders_v0{extra}; "
+                     "CREATE TABLE sales.orders_v2 AS SELECT * FROM sales.orders_v0; "
+                     "CREATE TABLE sales.orders AS SELECT * FROM sales.orders_v2;")
+
+    def history(self, table, limit=50):
+        return RUN_HISTORY[:limit]
+
+    def clone_version(self, source, target, version):
+        self.execute(f"CREATE OR REPLACE TABLE {target} AS SELECT * FROM {source}_v{version}")
+
+    def at_version(self, table, version):
+        return self.qualified(table) if version is None else f"{table}_v{int(version)}"
+
+    def primary_key(self, table):
+        return ["order_id"]
+
+
+def _sentry(db):
+    cfg = Config.from_dict({"sandbox_schema": "scratch", "assessment_store": False,
+                            "lineage": {"type": "static", "edges": {}}})
+    return Sentry(cfg, backend=db)
+
+
+def test_since_flags_a_bad_version_in_between():
+    db = Delta()
+    a, change = check_change(_sentry(db), "sales.orders", since="2026-12-15T10:00:00Z")
+    assert change.versions == [1, 2]
+    hit = [h for h in a.hits if h.rule == "intermediate-versions"]
+    assert hit and "v1 (50 duplicate key(s)" in hit[0].reason
+    assert a.verdict.value == "needs_human"
+
+
+def test_since_clean_versions_in_between_pass():
+    db = Delta(v1_dupes=False)
+    a, _ = check_change(_sentry(db), "sales.orders", since="2026-12-15T10:00:00Z")
+    assert a.verdict.value == "pass"
+    assert any("Versions in between (v1)" in n for n in a.tables[0].diff.notes)
+
+
+def test_single_version_check_is_unchanged():
+    db = Delta()
+    a, change = check_change(_sentry(db), "sales.orders")
+    assert change.versions == [2] and not [h for h in a.hits if h.rule == "intermediate-versions"]
