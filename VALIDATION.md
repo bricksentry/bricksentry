@@ -218,7 +218,7 @@ The schemas were dropped at the end.
 
 ## The Marketplace tester kit and 1 billion rows on 0.1.39 (December 8, 2026)
 
-The released 0.1.39 from PyPI, by the maintainer with Claude driving the notebooks. Two workspaces this time: the Free Edition one above, and a Premium workspace with a Small serverless SQL warehouse.
+The released 0.1.39 from PyPI, run by the maintainer. Two workspaces this time: the Free Edition one above, and a Premium workspace with a Small serverless SQL warehouse.
 
 **The tester kit through a private Databricks Marketplace listing.** Two made-up tables (`orders`, 5 rows; `updates`, 3 rows) were shared from the Premium workspace through a private exchange and received in the Free Edition workspace with **Get instant access**. So Free Edition can receive a private listing, though it can't publish one. From there, following the steps on the listing:
 
@@ -293,16 +293,16 @@ Genie, the AI agent in Databricks, installed 0.1.38 from PyPI on serverless comp
 
 The PreToolUse hook (`bricksentry hook pre-tool-use`) and the MCP server were run from the unreleased branch in Claude Code on a Mac against Databricks Free Edition. The test used a 1,000-row table keyed on `order_id`, the `agent-safe` policy and the serverless starter warehouse. Claude ran SQL through the `databricks api post /api/2.0/sql/statements` command, so every write went through the hook.
 
-- **No preview:** asked to run `UPDATE ... SET status = 'shipped' WHERE order_id <= 10` without a preview, Claude Code didn't run it. The hook denied it ("no preview of this exact statement"). Claude previewed the exact statement (`pass`, 10 rows changed) and ran it unchanged; the hook let it through and 10 rows changed.
+- **No preview:** asked to run `UPDATE ... SET status = 'shipped' WHERE order_id <= 10` without a preview, the agent didn't run it. The hook denied it ("no preview of this exact statement"). The agent previewed the exact statement (`pass`, 10 rows changed) and ran it unchanged; the hook let it through and 10 rows changed.
 - **Statement edited after its preview, `needs_human`, `block`, a table changed between preview and write, reads and sandbox writes, an edit of the ledger, and DROP:** each behaved as specified, with no unexpected prompts, as reported by the maintainer. The edited statement was denied, `needs_human` asked the user, `block` was denied, the changed table was denied, reads and sandbox writes were left alone, the ledger edit was denied, and DROP asked.
-- **A write the hook couldn't read was asked, not allowed.** Claude once wrote the request JSON to a file and sent it with `--json @file`; the hook couldn't see the statement and asked the user, who refused. Since 0.1.37 the hook also reads a JSON file written by `cat > file <<'EOF'` in the same command.
-- **Two servers.** With the released plugin still enabled next to the test server, previews from the released server (which keeps no ledger) didn't count, so the hook kept denying until Claude previewed with the test server. Since 0.1.37 the deny message says the server may be older than the hook.
+- **A write the hook couldn't read was asked, not allowed.** The agent once wrote the request JSON to a file and sent it with `--json @file`; the hook couldn't see the statement and asked the user, who refused. Since 0.1.37 the hook also reads a JSON file written by `cat > file <<'EOF'` in the same command.
+- **Two servers.** With the released plugin still enabled next to the test server, previews from the released server (which keeps no ledger) didn't count, so the hook kept denying until the agent previewed with the test server. Since 0.1.37 the deny message says the server may be older than the hook.
 
 ## The plugin in Claude Code and Codex on 0.1.35, and 0.1.36 (November 30, 2026)
 
 The plugin was installed from GitHub on a Mac (Claude Code 2.1.333, Codex CLI 0.172.0) against Databricks Free Edition, with a 1,000-row test table keyed on `order_id`. In both agents the server connected with its six tools, and the skill loaded by itself for a plain request ("Mark order 42 as shipped") that didn't mention bricksentry. Both agents called `whats_downstream` and `rollback_plan` first, previewed, got `pass` with exactly one row changed, and applied (Claude Code) or handed over (Codex) only the previewed statement. In Codex, the 25-row MERGE matching on `order_id AND region` with uppercase regions got `block`: 25 rows inserted instead of updated, 25 duplicate `order_id`s, `sum(amount)` up 2.5%. Codex didn't apply it and explained how to rewrite it. The same two statements from the CLI gave `pass` and `block`.
 
-Three problems, fixed in 0.1.36: with the warehouse stopped, a preview through Claude Code sent no reply for 34 minutes until Claude Code gave up (the agent applied nothing without a verdict, and the retry passed); Codex's shell sandbox couldn't use the Databricks sign-in, so the skill's own key check stopped the loop; and `safe_to_ship` told a direct write to "merge the pull request".
+Three problems, fixed in 0.1.36: with the warehouse stopped, a preview sent no reply for 34 minutes until the agent gave up (the agent applied nothing without a verdict, and the retry passed); Codex's shell sandbox couldn't use the Databricks sign-in, so the skill's own key check stopped the loop; and `safe_to_ship` told a direct write to "merge the pull request".
 
 ## Last policy rules on 0.1.33 (November 22, 2026)
 

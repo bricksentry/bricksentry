@@ -1,6 +1,6 @@
 """0.1.36: an agent always gets an answer.
 
-Found in a Claude Code test: with the SQL warehouse stopped, a preview sent no reply for
+Found in an agent test: with the SQL warehouse stopped, a preview sent no reply for
 34 minutes until the agent gave up. Now a stopped warehouse is started with a bounded
 wait, queued and running queries have separate limits, every tool call has an overall
 time limit, a killed preview's clone is swept up later, and safe_to_ship words its next
