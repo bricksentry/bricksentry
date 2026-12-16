@@ -298,7 +298,7 @@ class Bricksentry:
                 assessment = self.assess([target], errors={target: e})
             else:
                 assessment = self.assess([target], diffs={target: diff})
-                self._apply_removal_budget(assessment, diff, target)
+                self._apply_removal_budget(assessment, diff, target, result, keys)
             if expect and diff is not None:
                 self._apply_expect(assessment, diff, expect)
                 self._remember(assessment)
@@ -344,23 +344,28 @@ class Bricksentry:
             return after  # e.g. auto-compaction on a source mid-preview: same rows, newer version
         return {"complete": False, "reason": "a source changed while the preview ran", "objects": before["objects"]}
 
-    def _apply_removal_budget(self, assessment: Assessment, diff: TableDiff, target: str) -> None:
+    def _apply_removal_budget(self, assessment: Assessment, diff: TableDiff, target: str,
+                              result: str | None = None, keys: list[str] | None = None) -> None:
         """Rows lost across several writes: compare the table as it was ``window_hours`` ago with
         the table after this write. Many small deletes that each pass on their own add up here.
-        Needs the table's history (Delta); without it nothing is checked."""
-        budget = self.config.removal_budget
+        With the result table and its keys, rows whose key is gone count too, so inserts can't
+        hide earlier deletes. Needs the table's history (Delta); a table without history isn't
+        checked, but a history that can't answer (version vacuumed, too many versions) is said so."""
+        budget = self.config.budget_for(target)
         if not budget or diff.error or diff.removed_rows == 0:
             return
         from datetime import timedelta
 
         from bricksentry.history import _ts, is_data_op
 
+        limit = 1000
         try:
-            hist = [h for h in self.backend.history(target, 100) if h.get("version") is not None]
+            hist = [h for h in self.backend.history(target, limit) if h.get("version") is not None]
         except Exception:
             return  # no history (not Delta, or not readable): nothing to add up
         if not hist:
             return
+        hours = f"{budget['window_hours']:g}"
 
         def utc(t):
             return t if t is None or t.tzinfo else t.replace(tzinfo=timezone.utc)
@@ -369,36 +374,66 @@ class Bricksentry:
         try:
             stamped = [(int(h["version"]), utc(_ts(h.get("timestamp")))) for h in hist]
         except (TypeError, ValueError):
-            return
+            return self._budget_unchecked(assessment, target, budget, "its history has unreadable timestamps")
         before = [v for v, t in stamped if t is not None and t <= start]
         if before:
             base_v = max(before)
-        elif len(hist) < 100:
+        elif len(hist) < limit:
             base_v = min(v for v, _ in stamped)  # the whole history is inside the window
         else:
-            return
+            return self._budget_unchecked(
+                assessment, target, budget, f"it has more than {limit:,} versions in the last {hours} h")
         cur_v = max(v for v, _ in stamped)
         if base_v >= cur_v:
             return  # no earlier write in the window: the single-change rules cover it
+        then = self.backend.at_version(target, base_v)
         try:
-            rows_then = int(self.backend.scalar(f"SELECT COUNT(*) FROM {self.backend.at_version(target, base_v)}"))
-        except Exception:
+            rows_then = int(self.backend.scalar(f"SELECT COUNT(*) FROM {then}"))
+        except Exception as e:
+            return self._budget_unchecked(
+                assessment, target, budget,
+                f"version {base_v} (the table {hours} h ago) can't be read: {_first_line(e)[:160]}. "
+                f"VACUUM may have removed its files")
+        if rows_then <= 0:
             return
         rows_after = diff.candidate_rows
-        if rows_then <= 0 or rows_then <= diff.base_rows:
-            return  # earlier writes in the window didn't remove rows on balance
-        pct = 100.0 * (rows_then - rows_after) / rows_then
+        net_pct = 100.0 * (rows_then - rows_after) / rows_then
+        gone = None
+        if result and keys:
+            q = self.backend.quote
+            match = " AND ".join(f"c.{q(k)} IS NOT DISTINCT FROM b.{q(k)}" for k in keys)
+            try:
+                gone = int(self.backend.scalar(
+                    f"SELECT COUNT(*) FROM {then} b WHERE NOT EXISTS (SELECT 1 FROM {result} c WHERE {match})"))
+            except Exception:
+                gone = None  # e.g. a key column renamed since; the net count still applies
+        key_pct = 100.0 * gone / rows_then if gone else 0.0
+        pct = max(net_pct, key_pct)
         if pct <= budget["max_pct"]:
             return
         writes = sum(1 for h in hist if base_v < int(h["version"]) <= cur_v and is_data_op(h.get("operation")))
-        v = Verdict(budget["verdict"])
-        hours = f"{budget['window_hours']:g}"
+        if key_pct > net_pct:
+            what = (f"{gone:,} of the {rows_then:,} rows {target} had {hours} h ago (version {base_v}) are gone "
+                    f"({key_pct:.1f}%), though rows added since make the row count look "
+                    f"{'unchanged' if rows_after >= rows_then else f'{net_pct:.1f}% lower'}")
+        else:
+            what = (f"with this change {target} has {pct:.1f}% fewer rows than {hours} h ago ({rows_then:,} at "
+                    f"version {base_v} -> {rows_after:,})")
+        self._budget_hit(assessment, Verdict(budget["verdict"]),
+                         f"{what}, over {writes} earlier write(s) and this one; the budget is "
+                         f"{budget['max_pct']:g}% (removal_budget in bricksentry.yml)")
+
+    def _budget_unchecked(self, assessment: Assessment, target: str, budget: dict[str, Any], why: str) -> None:
+        """The budget applies but the history can't answer: say so rather than pass quietly.
+        Never stricter than needs_human, since nothing was found to be wrong."""
+        v = Verdict.WARN if budget["verdict"] == "warn" else Verdict.NEEDS_HUMAN
+        self._budget_hit(assessment, v,
+                         f"couldn't check the removal budget for {target}: {why}. Rows lost across earlier "
+                         f"writes in the last {budget['window_hours']:g} h are unknown; check them before approving")
+
+    def _budget_hit(self, assessment: Assessment, v: Verdict, reason: str) -> None:
         t = assessment.tables[0]
-        t.hits.append(RuleHit(
-            "removal-budget", v, t.table,
-            f"with this change {target} has {pct:.1f}% fewer rows than {hours} h ago ({rows_then:,} at version "
-            f"{base_v} -> {rows_after:,}), over {writes} earlier write(s) and this one; the budget is "
-            f"{budget['max_pct']:g}% (removal_budget in bricksentry.yml)"))
+        t.hits.append(RuleHit("removal-budget", v, t.table, reason))
         t.verdict = Verdict.worst([t.verdict, v])
         assessment.verdict = Verdict.worst([x.verdict for x in assessment.tables])
         self._remember(assessment)

@@ -42,9 +42,16 @@ Its own error, or the table version can't be     ask
 read
 An edit of the ledger file, or a file or        deny
 command that names it (globs included)
-An edit of bricksentry.yml (Write, Edit)        deny
-A shell command that changes bricksentry.yml    ask
+An edit of bricksentry.yml (Write, Edit),       deny
+also through a symlink to it
+A shell command or a written script that        ask
+changes bricksentry.yml (by name, by a symlink
+to it, or a name built as 'bricks' + 'entry.yml')
 ==============================================  ==========================================
+
+The config check reads names, not intent: a script that spells the name with chr() or
+reads it from another file gets past it. The hook guards against an agent that drifts,
+not one set on getting around it; keep bricksentry.yml under review like any CI config.
 
 It never approves a call Claude Code would otherwise ask about. It reads
 ``bricksentry.yml`` from the folder Claude Code runs in, and does nothing without one.
@@ -513,11 +520,40 @@ def _names_ledger(text: str) -> bool:
 
 
 def _is_config(p: str | None, cwd: str | None) -> bool:
+    """A config file by name, or any path that resolves to one (a symlink named cfg.yml, say)."""
     if not p:
         return False
     from bricksentry.config import DEFAULT_CONFIG_NAMES
 
-    return Path(str(p)).name.lower() in DEFAULT_CONFIG_NAMES
+    if Path(str(p)).name.lower() in DEFAULT_CONFIG_NAMES:
+        return True
+    try:
+        q = Path(str(p)).expanduser()
+        if not q.is_absolute():
+            q = Path(cwd or os.getcwd()) / q
+        r = q.resolve()
+        if r.name.lower() in DEFAULT_CONFIG_NAMES:
+            return True
+        env = os.environ.get("BRICKSENTRY_CONFIG")
+        return bool(env) and r == Path(env).expanduser().resolve()
+    except Exception:
+        return False
+
+
+# A config name built in pieces by a script: 'bricks' + 'entry.yml', or prefix + 'entry.yaml'.
+# (A name spelled with chr() or read from elsewhere still gets past this; see the module docstring.)
+_CONFIG_PIECES = re.compile(r"bricks\W+entry|(?<!bricks)entry\.ya?ml\b", re.I)
+
+
+def _mentions_config(text: str, cwd: str | None) -> bool:
+    """The command or script names a config file: by name, in pieces, or through a symlink
+    to it among the paths it names."""
+    if _CONFIG_MENTION.search(text) or _CONFIG_PIECES.search(text):
+        return True
+    for tok in re.findall(r"[\w./~-]+\.ya?ml\b", text, re.I):
+        if _is_config(tok, cwd):
+            return True
+    return False
 
 
 def decide(event: dict[str, Any], load_config: Callable | None = None, make_backend: Callable | None = None,
@@ -537,14 +573,18 @@ def decide(event: dict[str, Any], load_config: Callable | None = None, make_back
         if _names_ledger(body):
             return _deny("this file names the preview ledger, which is written by bricksentry only.")
         # bricksentry.yml decides what the hook checks: an agent must not loosen it.
-        if _is_config(ti.get("file_path"), cwd):
+        if _is_config(ti.get("file_path"), cwd) or _is_config(ti.get("notebook_path"), cwd):
             return _deny("bricksentry.yml sets what this hook checks, so an agent doesn't edit it. Ask the user to "
                          "make the change.")
+        if _CONFIG_WRITER.search(body) and _mentions_config(body, cwd):
+            return _ask("this file writes bricksentry.yml, which sets what this hook checks. A person should "
+                        "confirm it.")
     if tool == "Bash":
         cmd = str(ti.get("command") or "")
         if _names_ledger(cmd):
             return _deny("the preview ledger is written by bricksentry only.")
-        if _CONFIG_MENTION.search(cmd) and _CONFIG_WRITER.search(cmd):
+        redirected = re.findall(r">{1,2}\s*['\"]?([^\s'\"|;&>]+)", cmd)
+        if (_CONFIG_WRITER.search(cmd) and _mentions_config(cmd, cwd)) or any(_is_config(t, cwd) for t in redirected):
             return _ask("this command touches bricksentry.yml, which sets what this hook checks. A person should "
                         "confirm it.")
 

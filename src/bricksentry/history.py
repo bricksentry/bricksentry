@@ -355,7 +355,16 @@ def _check_intermediate(db, table: str, keys: list[str], change: Change, a: Asse
         t.diff.notes.append(note)
     if t.hits and t.hits[-1].rule == "intermediate-versions":
         t.verdict = Verdict.worst([t.verdict, Verdict.NEEDS_HUMAN])
-        a.verdict = Verdict.worst([x.verdict for x in a.tables])
+    if skipped:
+        # Not silent: a pass would read as "every version was checked". A warning, not a stop,
+        # because busy tables (many small appends) cross this limit every day.
+        t.hits.append(RuleHit(
+            "intermediate-versions-unchecked", Verdict.WARN, t.table,
+            f"{len(skipped)} of the {len(between)} versions in between "
+            f"(v{skipped[0]}..v{skipped[-1]}) weren't checked; only the last {MAX_INTERMEDIATE} are. "
+            "Narrow the window with --since to check them."))
+        t.verdict = Verdict.worst([t.verdict, Verdict.WARN])
+    a.verdict = Verdict.worst([x.verdict for x in a.tables])
 
 
 def check_change(

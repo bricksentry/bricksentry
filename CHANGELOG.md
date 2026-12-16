@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+From an adversarial run of 18 scenarios (A01-A18) against 0.1.48 on Databricks Premium. The probes are in `tests/test_0149.py`.
+
+- **Inserts no longer hide deletes from the removal budget.** The budget compared row counts, so deleting 30 rows, inserting 30 unrelated ones and deleting 10 more passed a 3% budget although 4% of the original rows were gone. It now also counts the rows from the start of the window whose key is gone after the write, and fires on whichever is larger.
+- **The removal budget says when it can't check.** When the version at the start of the window can't be read (VACUUM removed its files), or there are more than 1,000 versions in the window, the budget was skipped without a word. It now fires `removal-budget` with "couldn't check" (`needs_human`, or `warn` when the budget's verdict is `warn`).
+- **A removal budget per table.** `tables.<name>.removal_budget` sets a table's own budget or turns it off (`false`); settings it leaves out come from the top-level `removal_budget`. A table reloaded by partition can get a wider budget without loosening it for every table.
+- **Unchecked versions in a `--since` window are flagged.** With more than 20 versions in between, the older ones were mentioned only in a note and the verdict could stay `pass`. The rule `intermediate-versions-unchecked` (`warn`) now names them.
+- **Wide decimals compare without overflow.** Retyping `DECIMAL(38,0)` to `DECIMAL(38,18)` read both sides as `DECIMAL(38,18)`, which can't hold 38 whole digits, so the diff failed (`diff-failed`, `needs_human`). When no single decimal type holds both, the column is compared as text, which can report a value as changed but never misses one.
+- **The config check follows symlinks and names built in pieces.** A Write to a symlink pointing at `bricksentry.yml`, a shell redirect into one, and a command or written script that builds the name (`'bricks' + 'entry.yml'`, `prefix + 'entry.yaml'`) went through. They are now denied (Write, Edit) or ask (shell, scripts). A name spelled with `chr()` or read from another file still gets past it; the hook's docs say so.
+
 ## 0.1.48 (2026-12-16)
 
 - **Removal budget across writes.** Each preview was judged alone, so thirty 1% deletes could each pass while the table lost about 26% of its rows. A preview that removes rows from a Delta table now also compares the table as it was `window_hours` ago (24) with the table after the write; more than `max_pct` (5%) fewer rows fires `removal-budget` (`needs_human`). Inserts in the window offset deletes. Set it with `removal_budget:` in bricksentry.yml, or `removal_budget: false` to turn it off. The message counts only data writes, not maintenance such as OPTIMIZE (checked on Databricks Premium, serverless).
