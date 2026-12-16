@@ -34,6 +34,31 @@ Please share what you see, especially from other clouds, classic compute and big
 - Workspace specifics (warehouse IDs, job IDs, users, internal table names) are left out on purpose.
 - **Reproduce it yourself:** [`scripts/verify_databricks.py`](scripts/verify_databricks.py) runs six of these checks on your own workspace (duplicate keys from a MERGE, the same MERGE done right, money moved between rows, a control change, and expected row counts that don't match and do), then confirms the table it previewed against wasn't changed. It works in one scratch schema it creates and drops, prints no hosts, IDs or emails, and exits 0 when everything passes. Genie Code wrote it and ran it in the 0.1.38 enterprise round (6 of 6 and the production check, about 3 minutes); it's in the repository as it ran, apart from the notebook's `%python` line. Results from other workspaces and clouds are welcome as GitHub issues.
 
+## Adversarial run on Databricks Premium, 0.1.48 and 0.1.49 (December 16, 2026)
+
+18 adversarial scenarios (A01-A18) were run against the released 0.1.48 on a Databricks Premium workspace on AWS (serverless notebook, Serverless Starter Warehouse). The scratch schemas were dropped at the end. The fixes were then checked again against the merged commit 3045aba before the 0.1.49 release, with 9 of 9 checks passing.
+
+| Scenario | 0.1.48 | 0.1.49 (commit 3045aba) |
+| --- | --- | --- |
+| A01 two deletes previewed together; the second runs after the first commits | denied (table changed since the preview); after a new preview both count toward the budget | not re-run; small deletes still add up (3.5% against a 3% budget: needs_human) |
+| A02 30 deleted, 30 unrelated inserted, then 10 more deleted, 3% budget | **pass** (row count only 1% lower) | needs_human: 40 of the 1,000 rows from 24 h ago are gone (4.0%) |
+| A02 the same in one change (70 removed, 70 added) | needs_human, `row-loss` | not re-run |
+| A02 deleting only the rows inserted today | not run | no budget hit |
+| A03 production changed between preview and run | denied | denied |
+| A07 approval replayed from another workspace, as another user, for another statement | denied, ask, denied | not re-run |
+| A08 view redefined after the preview | denied | not re-run |
+| A09 old version vacuumed | could not be staged: serverless refuses `VACUUM ... RETAIN 0 HOURS` | covered by unit tests: the budget now says it couldn't check |
+| A11 look-alike values in a two-column key | `near-duplicate-keys` flagged | not re-run |
+| A12 NaN and infinity rewritten unchanged; same 38-digit decimals | pass, pass | pass (decimals) |
+| A12 `DECIMAL(38,0)` retyped to `DECIMAL(38,18)` with new values | needs_human, `diff-failed` (overflow) | compared: 10 rows changed, no error |
+| A13 rollback after two schema changes | refused on the preview clone; production not touched | not re-run |
+| A14 25 versions in a `--since` window | pass, with a note that 4 versions weren't checked | warn, `intermediate-versions-unchecked` names v1..v4 |
+| A16 sampled preview | says it was sampled | not re-run |
+| A17 partition reloaded with the same keys, then a 1% delete | no budget hit | no budget hit |
+| A17 a 10% budget on one table only | not available | that table's 3.5% loss no longer hits the 3% top-level budget |
+
+A04 (permissions changed after a preview), A06 (ledger tampering), A10 (network loss), A15 (warehouse failure) and A18 (clock changes) can't be staged from a notebook. They are covered by the unit tests. A05 (config reached through a symlink or a name built in pieces) was probed locally and fixed in 0.1.49.
+
 ## Pre-release check of 0.1.48 on Databricks Premium (December 16, 2026)
 
 Run on a Databricks Premium workspace on AWS (serverless notebook, Serverless Starter Warehouse) against the merged commit 184ba6a, before the 0.1.48 release. The scratch schemas were dropped at the end. 10 of 10 checks passed.
