@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+From Deepak's re-test of 0.1.45 on Databricks Premium.
+
+- **Sampled diffs report whole-table duplicate and NULL-key counts.** When the sample stands (it saw part of a change, and the full-table checks agree with it), the duplicate-key and NULL-key counts it reported were the sample's: "15 duplicate keys" when the table had 200. The sample guard already counts both on the whole tables, so those exact counts now replace the sample's, with a note. Verdicts were already right.
+- **A rollback can be previewed.** `INSERT OVERWRITE {{target}} SELECT * FROM <target> VERSION AS OF n` was refused ("Production table name still present after rewrite"). A read of the target's own history (`VERSION AS OF` or `TIMESTAMP AS OF`, written with the table's name or `{{target}}`) now stays on the production table, which is only read, while the write goes to the clone. A write to the production table is still refused.
+- **`--since` also catches row loss and moved totals in between.** 0.1.45 counted duplicate and NULL keys on each version in between. A run that deleted 60% of rows and put them back, or zeroed 60% of amounts and restored them, still passed. Each version in between now also gets a row count and the totals of measure columns, and the `intermediate-versions` hit fires when one had more than 1% fewer rows than either end of the window, or a total more than 5% outside the range of the two ends. A load done in steps, where each version sits between the two ends, isn't flagged.
+- **More look-alike keys.** `near_duplicate_keys` now also treats tabs and line breaks as spaces, removes soft hyphens and the Mongolian vowel separator with the other invisible characters, uses NFKC (so full-width `Ｃ００４` matches `C004`), and compares the added keys with each other, so `X1` and `x1 ` added in one write are flagged too. Examples for those pairs show `also_added_<key>`.
+
 ## 0.1.45 (2026-12-16)
 
 From Deepak's reports on 0.1.44 (issues #18 and #19, and two private reports).
