@@ -70,8 +70,23 @@ class Change:
         }
 
 
+# Table changes known to leave every row as it was. Anything not listed here or in
+# MAINTENANCE_OPS counts as a data change, so an operation bricksentry doesn't know (CLONE,
+# CREATE OR REPLACE TABLE without AS SELECT, CONVERT, DROP COLUMNS, a new Delta operation...)
+# is checked rather than skipped.
+METADATA_OPS = frozenset({
+    "CREATE TABLE", "SET TBLPROPERTIES", "UNSET TBLPROPERTIES", "ADD CONSTRAINT", "DROP CONSTRAINT",
+    "ADD COLUMNS", "CHANGE COLUMN", "RENAME COLUMN", "UPGRADE PROTOCOL", "CLUSTER BY", "ALTER COLUMN",
+    "SET COLUMN COMMENT", "ADD FEATURE", "DROP FEATURE", "UPGRADE UNIFORM", "DOMAIN METADATA CLEANUP",
+    "ROW TRACKING BACKFILL", "ROW TRACKING UNBACKFILL", "SET TABLE COMMENT", "SET OWNER",
+})
+
+
 def is_data_op(operation: Any) -> bool:
-    return str(operation or "").strip().upper() in DATA_OPS
+    op = str(operation or "").strip().upper()
+    if not op:
+        return False
+    return op in DATA_OPS or (op not in MAINTENANCE_OPS and op not in METADATA_OPS)
 
 
 def newer_data_changes(history: list[dict[str, Any]], version: int) -> list[dict[str, Any]]:
@@ -203,7 +218,7 @@ def pick_change(
     if not data:
         raise NoChangeError(
             f"No data change in the last {len(rows)} versions of {table} "
-            "(only operations like OPTIMIZE or VACUUM). Pass a version to check a specific one.")
+            "(only maintenance such as OPTIMIZE or VACUUM, or table settings). Pass a version to check a specific one.")
     h = data[0]
     return Change(table, h["version"], h["version"] - 1, str(h.get("operation")),
                   str(h.get("timestamp") or ""), [h["version"]])

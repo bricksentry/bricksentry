@@ -30,15 +30,20 @@ A source the preview couldn't pin down           ask
 The preview ran on another workspace            deny: preview it here
 The preview ran as another user                 ask
 DROP, TRUNCATE, ALTER, GRANT, REVOKE,            ask (these can't be previewed)
-VACUUM, RESTORE
+VACUUM, RESTORE, UNDROP, REORG
 SQL it can't read, or several statements        ask
+A SQL script (BEGIN, FOR, IF, WHILE ...)          ask
+that writes
 A write in a shell command it can't take apart  ask
 A write behind a CTE, FROM clause or brackets   deny: put the write first, then preview
 (WITH ... INSERT INTO t, FROM s INSERT INTO t)
 EXECUTE IMMEDIATE, CALL, COPY INTO              ask (these can't be previewed)
 Its own error, or the table version can't be     ask
 read
-An edit of the ledger file                      deny
+An edit of the ledger file, or a file or        deny
+command that names it (globs included)
+An edit of bricksentry.yml (Write, Edit)        deny
+A shell command that changes bricksentry.yml    ask
 ==============================================  ==========================================
 
 It never approves a call Claude Code would otherwise ask about. It reads
@@ -84,16 +89,21 @@ DEFAULT_SQL_TOOLS = [r"(?i)^mcp__.*(databricks|dbsql|sql|spark).*__.*(sql|query|
 SQL_FIELDS = ("statement", "sql", "query", "sql_query", "sql_statement", "command", "code")
 
 _RUNNER = re.compile(r"\b(databricks|dbsqlcli|dbsql)\b", re.I)
+# Whitespace or a /* comment */ between words, and a table name that may be quoted (with spaces).
+_W = r"(?:\s|/\*.*?\*/)+"
+_NAME = r"(?:`[^`]*`|\"[^\"]*\"|[\w.\-])+"
 _SQL_WRITE_ANYWHERE = re.compile(
-    r"\b(INSERT\s+(WITH\s+SCHEMA\s+EVOLUTION\s+)?(INTO|OVERWRITE)|MERGE\s+(WITH\s+SCHEMA\s+EVOLUTION\s+)?INTO|"
-    r"UPDATE\s+[`\"\w.\-]+\s+SET|DELETE\s+FROM|"
-    r"CREATE\s+OR\s+REPLACE\s+TABLE|REPLACE\s+TABLE|DROP\s+TABLE|TRUNCATE\s+TABLE|ALTER\s+TABLE|"
-    r"RESTORE\s+TABLE|VACUUM|GRANT|REVOKE|COPY\s+INTO|EXECUTE\s+IMMEDIATE)\b",
-    re.I,
+    rf"\b(INSERT{_W}(WITH{_W}SCHEMA{_W}EVOLUTION{_W})?(INTO|OVERWRITE)|MERGE{_W}(WITH{_W}SCHEMA{_W}EVOLUTION{_W})?INTO|"
+    rf"UPDATE{_W}{_NAME}(?:{_W}(?:AS{_W})?\w+)?{_W}SET|DELETE{_W}FROM|"
+    rf"CREATE{_W}OR{_W}REPLACE{_W}TABLE|REPLACE{_W}TABLE|DROP{_W}TABLE|TRUNCATE{_W}TABLE|ALTER{_W}TABLE|"
+    rf"RESTORE{_W}TABLE|UNDROP{_W}TABLE|REORG{_W}TABLE|VACUUM|GRANT|REVOKE|COPY{_W}INTO|EXECUTE{_W}IMMEDIATE|"
+    rf"BEGIN\b.*\b(?:INSERT|MERGE|UPDATE|DELETE))\b",
+    re.I | re.S,
 )
 _SQL_START = re.compile(
     r"^\s*(SELECT|WITH|INSERT|MERGE|UPDATE|DELETE|CREATE|REPLACE|DROP|TRUNCATE|ALTER|GRANT|REVOKE|"
-    r"VACUUM|RESTORE|DESCRIBE|SHOW|OPTIMIZE|EXPLAIN|USE|SET|COPY|FROM|EXECUTE|CALL)\b|^\s*\(",
+    r"VACUUM|RESTORE|DESCRIBE|SHOW|OPTIMIZE|EXPLAIN|USE|SET|COPY|FROM|EXECUTE|CALL|UNDROP|REORG|"
+    r"BEGIN|DECLARE|FOR|IF|WHILE|LOOP|REPEAT)\b|^\s*\(",
     re.I,
 )
 # Statements that can hide a write from a check of their first word: a CTE or a FROM clause in
@@ -105,7 +115,14 @@ _WRITE_WORD = re.compile(r"\b(INSERT|MERGE|UPDATE|DELETE|REPLACE)\b", re.I)
 _STARTS_WITH_WRITE = re.compile(r"^\s*(INSERT|MERGE|UPDATE|DELETE)\b", re.I)
 # Statements that write in ways a preview can't reproduce.
 _UNPREVIEWABLE = re.compile(r"^\s*(EXECUTE\s+IMMEDIATE|CALL|COPY\s+INTO)\b", re.I)
-_DESTRUCTIVE = re.compile(r"^\s*(DROP|TRUNCATE|ALTER|GRANT|REVOKE|VACUUM|RESTORE)\b", re.I)
+_DESTRUCTIVE = re.compile(r"^\s*(DROP|TRUNCATE|ALTER|GRANT|REVOKE|VACUUM|RESTORE|UNDROP|REORG)\b", re.I)
+# SQL scripting (compound statements): the writes inside can't be previewed one by one.
+_SCRIPT = re.compile(r"^\s*(BEGIN|DECLARE|FOR|IF|WHILE|LOOP|REPEAT)\b", re.I)
+# Config files the hook reads: an agent that edits them could switch the hook off.
+_CONFIG_WRITER = re.compile(
+    r"(>{1,2}\s*['\"]?[^\s'\"|;&]*bricksentry|\btee\b|\bsed\s+(-\w*\s+)*-\w*i|\bperl\s+-\w*i|"
+    r"\b(rm|mv|cp|ln|truncate|chmod|unlink|dd|install|rsync|ed|ex|vi|vim|nano|yq)\b|"
+    r"\bgit\s+(checkout|restore|reset|stash|rm|mv)\b|\bopen\s*\(|write_text|\.write\(|writeFile)")
 _SQL_FLAGS = {"-e", "--execute", "-q", "--query", "--sql", "--statement"}
 _OWN_TOOL = re.compile(r"(?i)^mcp__(plugin_bricksentry_)?bricksentry__")
 _EDIT_TOOLS = {"Write", "Edit", "MultiEdit", "NotebookEdit"}
@@ -144,15 +161,44 @@ def _deny(reason: str) -> Decision:
 
 
 def _looks_like_sql(s: Any) -> bool:
-    return isinstance(s, str) and bool(_SQL_START.match(statement_head(s)))
+    return isinstance(s, str) and bool(_SQL_START.match(statement_head(_clean(s))))
 
 
-def sql_from_mcp(tool_input: dict[str, Any]) -> list[str]:
+def _clean(s: str) -> str:
+    """Without a byte-order mark or zero-width characters in front, which would hide the first word."""
+    return s.lstrip("\ufeff\u200b\u200c\u200d\u2060")
+
+
+def sql_from_mcp(tool_input: dict[str, Any], deep: bool = False) -> list[str]:
+    """SQL in the usual fields. With ``deep`` (a tool known to run SQL), also any string anywhere in
+    the input (other field names, nested parameters, lists of statements) that looks like a write."""
     out = []
     for k in SQL_FIELDS:
         v = tool_input.get(k)
         if _looks_like_sql(v):
             out.append(v)
+    if deep:
+        seen = {id(v) for v in out}
+
+        def walk(v: Any, depth: int) -> None:
+            if depth > 5:
+                return
+            if isinstance(v, str):
+                if id(v) not in seen and _looks_like_sql(v):
+                    try:
+                        writes = bool(_SQL_WRITE_ANYWHERE.search(_masked(_clean(v))[0]))
+                    except Exception:  # unreadable (an unclosed quote): let decide_statement ask
+                        writes = True
+                    if writes:
+                        out.append(v)
+            elif isinstance(v, dict):
+                for x in v.values():
+                    walk(x, depth + 1)
+            elif isinstance(v, (list, tuple)):
+                for x in v:
+                    walk(x, depth + 1)
+
+        walk(tool_input, 0)
     return out
 
 
@@ -309,6 +355,11 @@ def _parsed_write_target(sql: str, dialect: str) -> tuple[bool, str | None]:
     return True, ".".join(p.name for p in table.parts)
 
 
+def _configured(cfg, target: str) -> bool:
+    """A table listed under ``tables:`` is production, even if ``sandbox_schema`` names its schema."""
+    return any(ledger.norm_table(t) == target for t in (getattr(cfg, "tables", None) or {}))
+
+
 def _dialect(cfg) -> str:
     return "duckdb" if str((cfg.backend or {}).get("type", "")).lower() == "duckdb" else "databricks"
 
@@ -321,7 +372,14 @@ def _summary(entry: dict[str, Any]) -> str:
 
 def decide_statement(sql: str, ctx: Context) -> Decision:
     cfg = ctx.config
+    sql = _clean(sql)
     masked = _masked(sql.strip().rstrip().rstrip(";"), idents=True)
+    if _SCRIPT.match(statement_head(masked[0])):
+        if any(_SQL_WRITE_ANYWHERE.search(m) or _WRITE_WORD.search(m) for m in masked):
+            return _ask("this is a SQL script (BEGIN, DECLARE, FOR, IF ...) that writes; the writes inside it "
+                        "can't be matched to a preview. Run and preview each write as its own statement, or have "
+                        "a person confirm it.")
+        return NOTHING
     if any(";" in m for m in masked):
         return _ask("this runs more than one SQL statement, so it can't be matched to a preview. Run and preview "
                     "each write separately.")
@@ -345,7 +403,7 @@ def decide_statement(sql: str, ctx: Context) -> Decision:
                 return _ask("this statement seems to write, but its target couldn't be read, so it can't be "
                             "matched to a preview.")
             target = ledger.norm_table(target)
-            if sandbox and target.startswith(sandbox + "."):
+            if sandbox and target.startswith(sandbox + ".") and not _configured(cfg, target):
                 return NOTHING
             return _deny(f"this writes to {target} with a CTE, FROM clause or brackets in front of the write, "
                          "which bricksentry can't preview. Put the write first (for example "
@@ -356,7 +414,7 @@ def decide_statement(sql: str, ctx: Context) -> Decision:
                         "matched to a preview. A person should confirm it.")
         return NOTHING  # a read, or a statement that creates a new table
     target = ledger.norm_table(m.group("target"))
-    if sandbox and target.startswith(sandbox + "."):
+    if sandbox and target.startswith(sandbox + ".") and not _configured(cfg, target):
         return NOTHING
     fp = ledger.fingerprint(sql, target, _dialect(cfg))
     if fp is None:
@@ -440,6 +498,28 @@ def _is_ledger(p: str | None, cwd: str | None) -> bool:
         return False
 
 
+# bricksentry.yml, .bricksentry.yml, bricksentry.yaml, or a glob that could match them (bricksentry.y*).
+_CONFIG_MENTION = re.compile(r"\bbricksentry(\.ya?ml\b|\.y?[*?\[]|[*?\[])", re.I)
+
+
+def _names_ledger(text: str) -> bool:
+    """The ledger by name, by its folder (globs included: ~/.bricksentry/prev*.jsonl), or by its path."""
+    if not text:
+        return False
+    p = ledger.path()
+    return (p.name in text or str(p) in text or str(p.parent) in text
+            or bool(re.search(r"\.bricksentry/[^\s'\"]*[*?\[]", text))
+            or bool(re.search(r"\.bricksentry/prev", text)))
+
+
+def _is_config(p: str | None, cwd: str | None) -> bool:
+    if not p:
+        return False
+    from bricksentry.config import DEFAULT_CONFIG_NAMES
+
+    return Path(str(p)).name.lower() in DEFAULT_CONFIG_NAMES
+
+
 def decide(event: dict[str, Any], load_config: Callable | None = None, make_backend: Callable | None = None,
            time_limit_s: float = 45.0) -> Decision:
     tool = str(event.get("tool_name") or "")
@@ -449,13 +529,24 @@ def decide(event: dict[str, Any], load_config: Callable | None = None, make_back
     cwd = event.get("cwd")
 
     # The ledger is written by bricksentry only; an agent editing it could fake a preview.
-    if tool in _EDIT_TOOLS and (_is_ledger(ti.get("file_path"), cwd) or _is_ledger(ti.get("notebook_path"), cwd)):
-        return _deny("the preview ledger is written by bricksentry only.")
+    if tool in _EDIT_TOOLS:
+        if _is_ledger(ti.get("file_path"), cwd) or _is_ledger(ti.get("notebook_path"), cwd):
+            return _deny("the preview ledger is written by bricksentry only.")
+        body = " ".join(str(ti.get(k) or "") for k in ("content", "new_string", "new_source"))
+        body += " ".join(str(e.get("new_string") or "") for e in (ti.get("edits") or []) if isinstance(e, dict))
+        if _names_ledger(body):
+            return _deny("this file names the preview ledger, which is written by bricksentry only.")
+        # bricksentry.yml decides what the hook checks: an agent must not loosen it.
+        if _is_config(ti.get("file_path"), cwd):
+            return _deny("bricksentry.yml sets what this hook checks, so an agent doesn't edit it. Ask the user to "
+                         "make the change.")
     if tool == "Bash":
         cmd = str(ti.get("command") or "")
-        name = ledger.path().name
-        if name in cmd or str(ledger.path()) in cmd:
+        if _names_ledger(cmd):
             return _deny("the preview ledger is written by bricksentry only.")
+        if _CONFIG_MENTION.search(cmd) and _CONFIG_WRITER.search(cmd):
+            return _ask("this command touches bricksentry.yml, which sets what this hook checks. A person should "
+                        "confirm it.")
 
     if _OWN_TOOL.match(tool):
         return NOTHING
@@ -466,14 +557,16 @@ def decide(event: dict[str, Any], load_config: Callable | None = None, make_back
     if tool == "Bash":
         statements, unparsed = sql_from_bash(str(ti.get("command") or ""))
     elif tool.startswith("mcp__"):
-        statements = sql_from_mcp(ti)
-        if not statements:
-            return NOTHING
-        if not any(re.search(p, tool) for p in DEFAULT_SQL_TOOLS):
+        known = any(re.search(p, tool) for p in DEFAULT_SQL_TOOLS)
+        if not known:
             cfg = ctx.config
             extra = [str(p) for p in (_setting(cfg, "sql_tools", []) or [])] if cfg is not None else []
-            if not any(re.search(p, tool) for p in extra):
-                return NOTHING
+            known = any(re.search(p, tool) for p in extra)
+        if not known:
+            return NOTHING
+        statements = sql_from_mcp(ti, deep=True)
+        if not statements:
+            return NOTHING
     else:
         return NOTHING
     if not statements and not unparsed:
