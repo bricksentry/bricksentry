@@ -208,9 +208,19 @@ def preview_write(
     # join or a CTE could otherwise turn the counts into facts about a forbidden table).
     _gate_sql(s, "preview_write", [target], sql.replace("{{target}}", target))
     _gate_plan(s, "preview_write", target, sql.replace("{{target}}", target))
+    # Keys decide what counts as a duplicate or a changed row, so the agent can't swap out the ones
+    # bricksentry.yml sets (a wider key hides duplicates and turns blocks into softer verdicts).
+    keys_note = None
+    configured = s.config.spec(target).keys
+    if keys and configured and [k.lower() for k in keys] != [k.lower() for k in configured]:
+        keys_note = (f"keys {keys} were ignored: bricksentry.yml sets {configured} for {target}, and those are "
+                     "used. Change the keys in bricksentry.yml if they are wrong.")
+        keys = None
     raw = s.preview_write(sql, target, keys=keys, expect=expect)
     a = s.get_assessment(raw["id"])
     out = agent_view.for_agent(a, s, {"preview": raw.get("preview")}) if a else agent_view.scrub(raw)
+    if keys_note:
+        out["keys_note"] = keys_note
     agent_view.audit(s, "preview_write", [target], out)
     return out
 

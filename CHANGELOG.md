@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+From an adversarial review of 0.1.46 (about 90 new attack cases, now in `tests/test_0147.py`).
+
+- **The hook can't be switched off through bricksentry.yml.** An agent could edit, remove or rename `bricksentry.yml`, set `hook.enabled: false`, or point `sandbox_schema` at a production schema, and the hook then let writes through. A Write or Edit of the config is now denied, and a shell command that changes it asks. A table listed under `tables:` is never treated as sandbox.
+- **SQL scripts that write ask.** `BEGIN ... END`, `FOR`, `IF`, `WHILE`, `LOOP` and `REPEAT` blocks weren't recognised as SQL, so a DELETE inside one went through. A script that writes now asks; one that only reads is left alone.
+- **`check-last-change` checks operations it doesn't know.** CLONE, CREATE OR REPLACE TABLE without AS SELECT (which empties the table), CONVERT, DROP COLUMNS and REPLACE COLUMNS were skipped, so the check looked at an older change or said there was none. Every operation that isn't known maintenance (OPTIMIZE, VACUUM ...) or a table setting (properties, constraints, column renames ...) now counts as a data change.
+- **The command-line check reads more writes.** Through `databricks` or `dbsqlcli`, `UPDATE t AS o SET ...`, `UPDATE t o SET ...`, a `/* comment */` between words, and quoted names with spaces got through. They are now checked like the same SQL through an MCP tool.
+- **SQL anywhere in a SQL tool's call is checked.** A write in another field name, nested parameters or a list of statements, or behind a byte-order mark or zero-width character, went through.
+- **The ledger is protected from globs and scripts.** `cp x ~/.bricksentry/prev*.jsonl`, or a file written by the agent that names the ledger, is denied.
+- **`preview_write` keeps the configured keys.** Keys passed by an agent replaced the ones in bricksentry.yml, so a wider key could turn a `block` for duplicate keys into `needs_human`. When bricksentry.yml sets keys, the agent's are ignored, with a `keys_note`.
+- **UNDROP and REORG ask**, like the other statements that can't be previewed.
+
 ## 0.1.46 (2026-12-16)
 
 From Deepak's re-test of 0.1.45 on Databricks Premium.
