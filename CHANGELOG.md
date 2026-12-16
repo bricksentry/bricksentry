@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.1.45 (2026-12-16)
 
-From Deepak's reports on 0.1.44 (issue #19 and two private reports).
+From Deepak's reports on 0.1.44 (issues #18 and #19, and two private reports).
 
 - **The sample guard also runs when the sample shows changes.** With `sample_pct`, the whole table was re-checked only when the sample showed no change at all, so one change inside the sample meant duplicate keys, NULL keys or lost rows outside it were never counted. Now every sampled diff also counts rows, NULL keys and duplicate keys on both full tables (two cheap aggregate queries per side, no join). If the full tables have new duplicate or NULL keys the sample didn't show, or the row count moved by more than the sample accounts for (beyond sampling error), the diff re-runs on every row and says why.
 - **The sample can't be predicted.** The key hash that picks the sample now includes a random salt chosen for each diff, so which keys are in the sample can't be worked out in advance. Both sides of one diff still sample the same keys.
