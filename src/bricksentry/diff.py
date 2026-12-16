@@ -18,6 +18,7 @@ predicted (and a change can't be placed outside it on purpose).
 from __future__ import annotations
 
 import math
+import re
 import secrets
 from typing import Any
 
@@ -268,12 +269,12 @@ def _diff(
     pins = pins or {}
 
     retyped_keys: list[str] = []
+    retyped_as: dict[str, str] = {}  # retyped column -> the type both sides are read as
 
     def ref(tbl: str) -> str:
         if not retyped_keys:
             return backend.at_version(tbl, pins.get(tbl))
-        st = backend.string_type
-        sel = ", ".join(f"CAST({q(c)} AS {st}) AS {q(c)}" if c in retyped_keys else q(c)
+        sel = ", ".join(f"CAST({q(c)} AS {retyped_as[c]}) AS {q(c)}" if c in retyped_keys else q(c)
                         for c in (b_cols if tbl == base else c_cols))
         return f"(SELECT {sel} FROM {backend.at_version(tbl, pins.get(tbl))})"
 
@@ -295,12 +296,22 @@ def _diff(
     )
     # A key column whose type changed (DATE -> STRING, say) can't be joined as it is: the engine
     # casts one side to the other's type and can fail. Both sides read such keys as text (see ref()).
+    # Between two number types (DECIMAL(12,2) -> DECIMAL(14,4), DECIMAL -> BIGINT, INT -> DOUBLE) both
+    # sides are read as one number type instead, so 1.25 and 1.2500 are the same value, not new text.
+    for c in schema.type_changed:
+        retyped_as[c] = _common_number_type(b_cols[c], c_cols[c]) or backend.string_type
     retyped_keys.extend(k for k in keys if k in schema.type_changed)
 
     key_notes: list[str] = []
-    if retyped_keys:
+    as_text = [k for k in retyped_keys if retyped_as[k] == backend.string_type]
+    as_number = [k for k in retyped_keys if k not in as_text]
+    if as_number:
         key_notes.append(
-            "Key column(s) changed type: " + ", ".join(f"{k} ({b_cols[k]} -> {c_cols[k]})" for k in retyped_keys)
+            "Key column(s) changed number type: " + ", ".join(f"{k} ({b_cols[k]} -> {c_cols[k]})" for k in as_number)
+            + ". Keys were compared as numbers, so a key changes only if its value does.")
+    if as_text:
+        key_notes.append(
+            "Key column(s) changed type: " + ", ".join(f"{k} ({b_cols[k]} -> {c_cols[k]})" for k in as_text)
             + ". Keys were compared as text, so a row whose key text changed shows as removed and added.")
     float_keys = [k for k in keys if k not in retyped_keys and _is_float(b_cols.get(k, ""))]
     if float_keys:
@@ -314,7 +325,7 @@ def _diff(
     def cmp(col: str) -> str:
         bc, cc = f"b.{q(col)}", f"c.{q(col)}"
         if col in schema.type_changed:
-            st = backend.string_type
+            st = retyped_as[col]
             return f"CAST({bc} AS {st}) IS DISTINCT FROM CAST({cc} AS {st})"
         t = b_cols[col]
         bc, cc = backend.canon(bc, t), backend.canon(cc, t)
@@ -789,6 +800,33 @@ def _is_complex(type_name: str) -> bool:
 def _is_string(type_name: str) -> bool:
     t = type_name.lower().strip()
     return t in ("string", "text") or t.startswith(("varchar", "char", "nvarchar"))
+
+
+_EXACT_INT = {"tinyint": 0, "smallint": 0, "int": 0, "integer": 0, "bigint": 0, "long": 0, "short": 0, "byte": 0,
+              "int1": 0, "int2": 0, "int4": 0, "int8": 0, "utinyint": 0, "usmallint": 0, "uinteger": 0,
+              "ubigint": 0, "hugeint": 0}
+
+
+def _number_scale(type_name: str) -> int | None:
+    """Digits after the point for an exact number type (0 for integers), None if it isn't one."""
+    t = type_name.lower().strip()
+    if t in _EXACT_INT:
+        return 0
+    m = re.match(r"^(?:decimal|numeric|dec)\s*(?:\(\s*\d+\s*(?:,\s*(\d+)\s*)?\))?$", t)
+    if m:
+        return int(m.group(1) or 0) if "(" in t else 3  # DuckDB's bare DECIMAL is (18,3)
+    return None
+
+
+def _common_number_type(a: str, b: str) -> str | None:
+    """One type that holds the values of both number types, or None when either isn't a number."""
+    sa, sb = _number_scale(a), _number_scale(b)
+    fa, fb = _is_float(a), _is_float(b)
+    if sa is not None and sb is not None:
+        return f"DECIMAL(38,{min(max(sa, sb), 18)})"
+    if (sa is not None or fa) and (sb is not None or fb):
+        return "DOUBLE"
+    return None
 
 
 def _is_float(type_name: str) -> bool:
