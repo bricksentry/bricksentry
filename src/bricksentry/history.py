@@ -258,11 +258,39 @@ def _read_history(db: Any, table: str, limit: int) -> list[dict[str, Any]]:
 MAX_INTERMEDIATE = 20
 
 
-def _check_intermediate(db, table: str, keys: list[str], change: Change, a: Assessment) -> None:
-    """With ``since``, several versions are compared as one change (first against last), so a
-    version in between could have had duplicate or NULL keys that readers saw. Count both on each
-    version in between and ask a human if any had more than the version before the change."""
+INTERMEDIATE_ROW_DROP_PCT = 1.0  # as the default row-loss rule
+INTERMEDIATE_TOTAL_MOVE_PCT = 5.0  # as the default numeric-total-moved rule
+MAX_INTERMEDIATE_MEASURES = 20
+
+
+def _version_profile(db, table: str, version: int, measures: list[str]) -> tuple[int, dict[str, float | None]]:
+    """(rows, {measure: total}) of ``table`` at ``version``."""
+    q = db.quote
+    sums = "".join(f", SUM({q(c)}) AS {q('s' + str(i))}" for i, c in enumerate(measures))
+    r = db.query(f"SELECT COUNT(*) AS n{sums} FROM {db.at_version(table, version)}")[0]
+    out = {}
+    for i, c in enumerate(measures):
+        v = r.get(f"s{i}")
+        out[c] = None if v is None else float(v)
+    return int(r.get("n") or 0), out
+
+
+def _outside(v: float, a: float, b: float, pct: float) -> bool:
+    """Is ``v`` further than ``pct`` percent outside the range between ``a`` and ``b``?"""
+    lo, hi = min(a, b), max(a, b)
+    slack = pct / 100.0 * max(abs(a), abs(b), 1e-9)
+    return v < lo - slack or v > hi + slack
+
+
+def _check_intermediate(db, table: str, keys: list[str], change: Change, a: Assessment,
+                        measures_cfg: list[str] | str | None = None) -> None:
+    """With ``since``, several versions are compared as one change (first against last), so a bad
+    version in between nets out of the result though readers saw it. For each version in between,
+    count duplicate and NULL keys, rows and the totals of measure columns, and ask a human if any
+    was worse than both ends of the window: more duplicate or NULL keys than before the run, fewer
+    rows than either end, or a total outside the range of the two ends."""
     from bricksentry.diff import _key_stats
+    from bricksentry.measures import is_measure
     from bricksentry.models import RuleHit, Verdict
 
     between = [v for v in change.versions if v != change.version]
@@ -271,12 +299,29 @@ def _check_intermediate(db, table: str, keys: list[str], change: Change, a: Asse
     t = a.tables[0]
     checked, skipped = between[-MAX_INTERMEDIATE:], between[:-MAX_INTERMEDIATE]
     try:
+        cols = db.columns_at(table, change.base_version)
+        measures = [c for c, ty in cols.items() if db.is_numeric(ty) and is_measure(c, keys, measures_cfg)]
+        measures = measures[:MAX_INTERMEDIATE_MEASURES]
         _, nk0, dk0 = _key_stats(db, table, keys, change.base_version)
+        n0, s0 = _version_profile(db, table, change.base_version, measures)
+        n1, s1 = _version_profile(db, table, change.version, measures)
         bad = []
         for v in checked:
             _, nk, dk = _key_stats(db, table, keys, v)
-            if dk > dk0 or nk > nk0:
-                bad.append(f"v{v} ({dk:,} duplicate key(s), {nk:,} NULL-key row(s))")
+            n, sv = _version_profile(db, table, v, measures)
+            why = []
+            if dk > dk0:
+                why.append(f"{dk:,} duplicate key(s)")
+            if nk > nk0:
+                why.append(f"{nk:,} NULL-key row(s)")
+            if n < min(n0, n1) - INTERMEDIATE_ROW_DROP_PCT / 100.0 * max(n0, n1, 1):
+                why.append(f"{n:,} rows (v{change.base_version} had {n0:,}, v{change.version} has {n1:,})")
+            for c in measures:
+                x, lo, hi = sv.get(c), s0.get(c), s1.get(c)
+                if x is not None and lo is not None and hi is not None and _outside(x, lo, hi, INTERMEDIATE_TOTAL_MOVE_PCT):
+                    why.append(f"sum({c}) {x:,.6g} (v{change.base_version} {lo:,.6g}, v{change.version} {hi:,.6g})")
+            if why:
+                bad.append(f"v{v}: {', '.join(why)}")
     except Exception as e:  # pragma: no cover - a failed read is reported, not hidden
         first = str(e).strip().splitlines()[0][:200] if str(e).strip() else type(e).__name__
         bad, note = [], f"Versions in between ({', '.join(f'v{v}' for v in between)}) couldn't be checked: {first}"
@@ -285,11 +330,10 @@ def _check_intermediate(db, table: str, keys: list[str], change: Change, a: Asse
         if bad:
             t.hits.append(RuleHit(
                 "intermediate-versions", Verdict.NEEDS_HUMAN, t.table,
-                f"a version in between had more duplicate or NULL keys than v{change.base_version} "
-                f"(v{change.base_version} had {dk0:,} and {nk0:,}): {', '.join(bad)}. The final table may be fine, "
-                "but readers could have seen these versions."))
-        note = (f"Versions in between ({', '.join(f'v{v}' for v in checked)}) were checked for duplicate and "
-                "NULL keys only.")
+                f"a version in between was worse than both ends of the window ({'; '.join(bad)}). The final table "
+                "may be fine, but readers could have seen these versions."))
+        note = (f"Versions in between ({', '.join(f'v{v}' for v in checked)}) were checked for duplicate and NULL "
+                "keys, row count and measure totals; other changes in them aren't compared.")
         if skipped:
             note += f" {len(skipped)} older version(s) in the window weren't checked."
     if t.diff is not None:
@@ -348,7 +392,7 @@ def check_change(
                     f"or you may lack CREATE TABLE on {scratch}. ({str(e).strip()[:300]})") from None
         d = sentry.diff(base, cand, keys=list(keys), table=table, sample_pct=sample_pct)
         a = sentry.assess([table], diffs={table: d})
-        _check_intermediate(db, table, list(keys), change, a)
+        _check_intermediate(db, table, list(keys), change, a, sentry.config.spec(table).measures)
     finally:
         for t in (base, cand):
             try:

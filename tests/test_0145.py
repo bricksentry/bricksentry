@@ -327,7 +327,7 @@ def test_since_flags_a_bad_version_in_between():
     a, change = check_change(_sentry(db), "sales.orders", since="2026-12-15T10:00:00Z")
     assert change.versions == [1, 2]
     hit = [h for h in a.hits if h.rule == "intermediate-versions"]
-    assert hit and "v1 (50 duplicate key(s)" in hit[0].reason
+    assert hit and "v1: 50 duplicate key(s)" in hit[0].reason
     assert a.verdict.value == "needs_human"
 
 
@@ -335,7 +335,7 @@ def test_since_clean_versions_in_between_pass():
     db = Delta(v1_dupes=False)
     a, _ = check_change(_sentry(db), "sales.orders", since="2026-12-15T10:00:00Z")
     assert a.verdict.value == "pass"
-    assert any("Versions in between (v1)" in n for n in a.tables[0].diff.notes)
+    assert any("Versions in between (v1) were checked" in n for n in a.tables[0].diff.notes)
 
 
 def test_single_version_check_is_unchanged():

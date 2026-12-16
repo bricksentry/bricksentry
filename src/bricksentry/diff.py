@@ -166,6 +166,13 @@ def _sample_misses(backend: Backend, d: TableDiff, base: str, candidate: str, ke
     if abs(actual - expected) > allowed:
         return (f"The {pct:g}% sample suggests a row-count change of about {round(expected):+,}, but the full tables "
                 f"changed by {actual:+,} rows")
+    # The sample stands. Its duplicate and NULL-key counts would undercount the whole table
+    # ("15 duplicate keys" when there are 200), and the exact counts are already known.
+    if (dk_b, dk_c, nk_b, nk_c) != (d.duplicate_keys_base, d.duplicate_keys_candidate,
+                                    d.null_keys_base, d.null_keys_candidate):
+        d.duplicate_keys_base, d.duplicate_keys_candidate = dk_b, dk_c
+        d.null_keys_base, d.null_keys_candidate = nk_b, nk_c
+        d.notes.append("Duplicate-key and NULL-key counts are for the whole table, not the sample.")
     return None
 
 
@@ -648,8 +655,10 @@ def _diff(
 
 
 # Characters that don't show but make two keys differ: zero-width space, non-joiner, joiner,
-# word joiner and the byte-order mark. A no-break space counts as a space.
-_INVISIBLE = ("\u200b", "\u200c", "\u200d", "\u2060", "\ufeff")
+# word joiner, byte-order mark, soft hyphen and the Mongolian vowel separator. Tabs, line
+# breaks and the no-break space count as spaces.
+_INVISIBLE = ("\u200b", "\u200c", "\u200d", "\u2060", "\ufeff", "\u00ad", "\u180e")
+_AS_SPACE = ("\t", "\r", "\n", "\u00a0")
 
 
 def _norm_key_sql(expr: str, type_name: str) -> str:
@@ -657,7 +666,9 @@ def _norm_key_sql(expr: str, type_name: str) -> str:
         return expr
     for ch in _INVISIBLE:
         expr = f"replace({expr}, '{ch}', '')"
-    return f"upper(trim(replace({expr}, '\u00a0', ' ')))"
+    for ch in _AS_SPACE:
+        expr = f"replace({expr}, '{ch}', ' ')"
+    return f"upper(trim({expr}))"
 
 
 def _norm_key_py(v: Any) -> Any:
@@ -665,14 +676,16 @@ def _norm_key_py(v: Any) -> Any:
         return v
     for ch in _INVISIBLE:
         v = v.replace(ch, "")
-    return v.replace("\u00a0", " ").strip(" ").upper()
+    for ch in _AS_SPACE:
+        v = v.replace(ch, " ")
+    return v.strip(" ").upper()
 
 
 def _near_duplicates(backend: Backend, keys: list[str], b_cols: dict[str, str], raw_ctes: str, base_ref: str,
                      max_examples: int) -> tuple[int, list[dict]]:
-    """Keys the change added that equal an existing key once case, surrounding spaces, invisible
-    characters and Unicode form are ignored. Added keys come from the (possibly sampled)
-    candidate; existing keys from the whole base table."""
+    """Keys the change added that equal an existing key, or another added key, once case,
+    surrounding whitespace, invisible characters and Unicode form are ignored. Added keys come
+    from the (possibly sampled) candidate; existing keys from the whole base table."""
     q = backend.quote
     kc = ", ".join(q(k) for k in keys)
     exact = " AND ".join(f"b.{q(k)} IS NOT DISTINCT FROM n.{q(k)}" for k in keys)
@@ -680,43 +693,71 @@ def _near_duplicates(backend: Backend, keys: list[str], b_cols: dict[str, str], 
     mark = q("__bs_m")
     added = (f"{raw_ctes}, nk AS (SELECT DISTINCT {', '.join(f'n.{q(k)}' for k in keys)} FROM c_src n "
              f"LEFT JOIN (SELECT DISTINCT {kc}, 1 AS {mark} FROM {base_ref}) b ON {exact} WHERE b.{mark} IS NULL)")
-    near_on = " AND ".join(f"{_norm_key_sql(f'b.{q(k)}', b_cols[k])} = {_norm_key_sql(f'n.{q(k)}', b_cols[k])}"
-                           for k in keys)
+
+    def near(a: str, b: str) -> str:
+        return " AND ".join(f"{_norm_key_sql(f'{a}.{q(k)}', b_cols[k])} = {_norm_key_sql(f'{b}.{q(k)}', b_cols[k])}"
+                            for k in keys)
+
     new_sel = ", ".join(f"n.{q(k)} AS {q(k)}" for k in keys)
     old_sel = ", ".join(f"b.{q(k)} AS {q('existing_' + k)}" for k in keys)
-    pairs = f"SELECT {new_sel}, {old_sel} FROM nk n JOIN {base_ref} b ON {near_on}"
-    n = int(backend.scalar(f"{added} SELECT COUNT(*) AS n FROM (SELECT DISTINCT {kc} FROM ({pairs}) p) x") or 0)
-    examples = [_jsonable(r) for r in backend.query(f"{added} {pairs} LIMIT {max(int(max_examples), 0)}")] \
-        if n and max_examples > 0 else []
+    other_sel = ", ".join(f"m.{q(k)} AS {q('also_added_' + k)}" for k in keys)
+    same = " AND ".join(f"n.{q(k)} IS NOT DISTINCT FROM m.{q(k)}" for k in keys)
+    pairs_old = f"SELECT {new_sel}, {old_sel} FROM nk n JOIN {base_ref} b ON {near('b', 'n')}"
+    pairs_new = f"SELECT {new_sel}, {other_sel} FROM nk n JOIN nk m ON {near('m', 'n')} AND NOT ({same})"
+    n = int(backend.scalar(f"{added} SELECT COUNT(*) AS n FROM (SELECT {kc} FROM ({pairs_old}) p "
+                           f"UNION SELECT {kc} FROM ({pairs_new}) p2) x") or 0)
+    examples: list[dict] = []
+    if n and max_examples > 0:
+        lim = max(int(max_examples), 0)
+        examples = [_jsonable(r) for r in backend.query(f"{added} {pairs_old} LIMIT {lim}")]
+        if len(examples) < lim:
+            examples += [_jsonable(r) for r in backend.query(f"{added} {pairs_new} LIMIT {lim - len(examples)}")]
 
-    # Unicode form (NFC vs NFD) isn't something SQL engines normalise, so it's checked here, on up
-    # to 1,000 added keys, for a single text key.
+    # Unicode form (NFC, NFD, and NFKC for look-alikes such as full-width letters) isn't something
+    # SQL engines normalise, so it's checked here, on up to 1,000 added keys, for a single text key.
     if len(keys) == 1 and _is_string(b_cols[keys[0]]):
         import unicodedata
 
         k = keys[0]
         found = {str(e.get(k)) for e in examples}
+        if n:  # every key SQL already counted, so none is counted twice
+            found |= {str(r[k]) for r in backend.query(
+                f"{added} SELECT {q(k)} FROM ({pairs_old}) p UNION SELECT {q(k)} FROM ({pairs_new}) p2 LIMIT 100000")}
         added_keys = [r[k] for r in backend.query(f"{added} SELECT {q(k)} FROM nk LIMIT 1000")]
         forms: dict[str, Any] = {}
+        groups: dict[str, list[str]] = {}
         for v in added_keys:
-            if not isinstance(v, str) or v.isascii() or v in found:
+            if not isinstance(v, str):
                 continue
             base_form = _norm_key_py(v)
-            for f in ("NFC", "NFD"):
-                other = unicodedata.normalize(f, base_form)
+            groups.setdefault(_norm_key_py(unicodedata.normalize("NFKC", base_form)), []).append(v)
+            if v.isascii() or v in found:
+                continue
+            for f in ("NFC", "NFD", "NFKC"):
+                other = _norm_key_py(unicodedata.normalize(f, base_form))
                 if other != base_form:
                     forms.setdefault(other, v)
+        extra: list[tuple[str, str, str]] = []  # (new key, other key, kind)
         if forms:
             lits = ", ".join("'" + f.replace("'", "''") + "'" for f in list(forms)[:1000])
             rows = backend.query(f"SELECT {q(k)} AS existing FROM {base_ref} b "
                                  f"WHERE {_norm_key_sql(f'b.{q(k)}', b_cols[k])} IN ({lits})")
             for r in rows:
                 new = forms.get(_norm_key_py(r["existing"]))
-                if new is not None and new not in found:
-                    found.add(new)
-                    n += 1
-                    if len(examples) < max_examples:
-                        examples.append(_jsonable({k: new, f"existing_{k}": r["existing"]}))
+                if new is not None:
+                    extra.append((new, r["existing"], "existing"))
+        for members in groups.values():  # added keys that only match each other once normalised
+            if len(set(members)) > 1:
+                for v in members:
+                    other = next(m for m in members if m != v)
+                    extra.append((v, other, "also_added"))
+        for new, other, kind in extra:
+            if new in found:
+                continue
+            found.add(new)
+            n += 1
+            if len(examples) < max_examples:
+                examples.append(_jsonable({k: new, f"{kind}_{k}": other}))
     return n, examples
 
 
