@@ -32,6 +32,15 @@ class DiffError(ValueError):
     pass
 
 
+class KeyColumnRemoved(DiffError):
+    """The candidate lost a key column the base has: rows can't be matched, and readers that
+    join on it break. Assessments turn this into a ``block``."""
+
+    def __init__(self, message: str, columns: list[str]):
+        super().__init__(message)
+        self.columns = columns
+
+
 def _new_sample_salt() -> int | None:
     """A fresh salt for one sampled diff (tests replace this to get a fixed sample)."""
     return secrets.randbelow(2**31 - 1) + 1
@@ -284,6 +293,11 @@ def _diff(
 
     keys = [_resolve(k, b_cols) for k in keys]  # `ID` finds `id`, as the engine would
     missing = [k for k in keys if k not in b_cols or _resolve(k, c_cols) not in c_cols]
+    removed_keys = [k for k in missing if k in b_cols]
+    if removed_keys and len(removed_keys) == len(missing):
+        raise KeyColumnRemoved(
+            f"The change removes key column(s) {removed_keys} from {table or base}: rows can't be matched, "
+            "and anything that joins on them breaks.", removed_keys)
     if missing:
         raise DiffError(f"Key column(s) {missing} not present in both {base} and {candidate}")
 

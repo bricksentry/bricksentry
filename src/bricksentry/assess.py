@@ -15,7 +15,7 @@ from typing import Any
 from bricksentry import governed
 from bricksentry.backends.base import Backend, make_backend, no_time_limit
 from bricksentry.config import Config
-from bricksentry.diff import diff_tables
+from bricksentry.diff import KeyColumnRemoved, diff_tables
 from bricksentry.explain import explain_columns, explain_diff, explain_impact
 from bricksentry.lineage import LineageProvider, make_lineage
 from bricksentry.models import Assessment, ImpactNode, RuleHit, TableAssessment, TableDiff, Verdict
@@ -89,6 +89,7 @@ class Bricksentry:
         candidates: dict[str, str] | None = None,
         pr: str | None = None,
         diffs: dict[str, TableDiff] | None = None,
+        errors: dict[str, Exception] | None = None,
     ) -> Assessment:
         """Assess a change touching ``tables``.
 
@@ -97,6 +98,7 @@ class Bricksentry:
         """
         candidates = candidates or {}
         diffs = diffs or {}
+        errors = errors or {}
         # Governance metadata (tags, owners) is read afresh for every check, never reused from an
         # earlier one: in a long-lived process a tag added since would otherwise be missed.
         self.lineage.refresh()
@@ -105,7 +107,11 @@ class Bricksentry:
         for table in tables:
             diff: TableDiff | None = diffs.get(table)
             err: str | None = None
-            if diff is None:
+            removed_keys: KeyColumnRemoved | None = None
+            if table in errors:
+                err = str(errors[table])
+                removed_keys = errors[table] if isinstance(errors[table], KeyColumnRemoved) else None
+            elif diff is None:
                 cand = candidates.get(table) or self.config.candidate_for(table, pr)
                 try:
                     if not self.backend.table_exists(cand):
@@ -113,6 +119,7 @@ class Bricksentry:
                     diff = self.diff(table, cand, table=table)
                 except Exception as e:  # report, don't crash: an agent needs a verdict
                     err = str(e)
+                    removed_keys = e if isinstance(e, KeyColumnRemoved) else None
             lineage_err: str | None = None
             try:
                 nodes = self._downstream(table)
@@ -134,6 +141,11 @@ class Bricksentry:
             verdict, hits = self.policy.evaluate(
                 table, diff, nodes, tags, diff_error=err, measures=measures, lineage_error=lineage_err, columns=cols
             )
+            if removed_keys is not None:
+                hits = [h for h in hits if h.rule != "diff-failed"] + [RuleHit(
+                    "key-column-removed", Verdict.BLOCK, table,
+                    f"the change removes key column(s) {', '.join(removed_keys.columns)}")]
+                verdict = Verdict.worst([h.verdict for h in hits])
             summary = (explain_diff(diff, measures) if diff else f"{table}: diff unavailable ({err}).") + " " + (
                 f"{table}: blast radius unknown, lineage lookup failed ({lineage_err})."
                 if lineage_err else (lineage_note or explain_impact(table, nodes))
@@ -279,9 +291,15 @@ class Bricksentry:
                     f"The statement failed on the preview clone, so production was not touched: {_first_line(e)}"
                 ) from None
             sources = self._sources_settled(before, sql, target)
-            diff = self.diff(target, result, keys=keys, table=target)
-            assessment = self.assess([target], diffs={target: diff})
-            if expect:
+            try:
+                diff = self.diff(target, result, keys=keys, table=target)
+            except KeyColumnRemoved as e:
+                diff = None
+                assessment = self.assess([target], errors={target: e})
+            else:
+                assessment = self.assess([target], diffs={target: diff})
+                self._apply_removal_budget(assessment, diff, target)
+            if expect and diff is not None:
                 self._apply_expect(assessment, diff, expect)
                 self._remember(assessment)
                 self._save(assessment)  # saved again: the copy assess() saved lacks the expectation
@@ -298,7 +316,7 @@ class Bricksentry:
         self._record_preview(sql, target, diff, assessment, sources)
         out = assessment.to_dict()
         out["preview"] = {"sandbox_table": result if keep else None, "executed_sql": rewritten}
-        if expect:
+        if expect and diff is not None:
             out["preview"]["expected"] = expect
             out["preview"]["actual"] = {k: getattr(diff, f"{k}_rows") for k in expect}
         if created:
@@ -326,7 +344,66 @@ class Bricksentry:
             return after  # e.g. auto-compaction on a source mid-preview: same rows, newer version
         return {"complete": False, "reason": "a source changed while the preview ran", "objects": before["objects"]}
 
-    def _record_preview(self, sql: str, target: str, diff: TableDiff, assessment: Assessment,
+    def _apply_removal_budget(self, assessment: Assessment, diff: TableDiff, target: str) -> None:
+        """Rows lost across several writes: compare the table as it was ``window_hours`` ago with
+        the table after this write. Many small deletes that each pass on their own add up here.
+        Needs the table's history (Delta); without it nothing is checked."""
+        budget = self.config.removal_budget
+        if not budget or diff.error or diff.removed_rows == 0:
+            return
+        from datetime import timedelta
+
+        from bricksentry.history import _ts
+
+        try:
+            hist = [h for h in self.backend.history(target, 100) if h.get("version") is not None]
+        except Exception:
+            return  # no history (not Delta, or not readable): nothing to add up
+        if not hist:
+            return
+
+        def utc(t):
+            return t if t is None or t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+        start = datetime.now(timezone.utc) - timedelta(hours=budget["window_hours"])
+        try:
+            stamped = [(int(h["version"]), utc(_ts(h.get("timestamp")))) for h in hist]
+        except (TypeError, ValueError):
+            return
+        before = [v for v, t in stamped if t is not None and t <= start]
+        if before:
+            base_v = max(before)
+        elif len(hist) < 100:
+            base_v = min(v for v, _ in stamped)  # the whole history is inside the window
+        else:
+            return
+        cur_v = max(v for v, _ in stamped)
+        if base_v >= cur_v:
+            return  # no earlier write in the window: the single-change rules cover it
+        try:
+            rows_then = int(self.backend.scalar(f"SELECT COUNT(*) FROM {self.backend.at_version(target, base_v)}"))
+        except Exception:
+            return
+        rows_after = diff.candidate_rows
+        if rows_then <= 0 or rows_then <= diff.base_rows:
+            return  # earlier writes in the window didn't remove rows on balance
+        pct = 100.0 * (rows_then - rows_after) / rows_then
+        if pct <= budget["max_pct"]:
+            return
+        v = Verdict(budget["verdict"])
+        hours = f"{budget['window_hours']:g}"
+        t = assessment.tables[0]
+        t.hits.append(RuleHit(
+            "removal-budget", v, t.table,
+            f"with this change {target} has {pct:.1f}% fewer rows than {hours} h ago ({rows_then:,} at version "
+            f"{base_v} -> {rows_after:,}), over {cur_v - base_v} earlier write(s) and this one; the budget is "
+            f"{budget['max_pct']:g}% (removal_budget in bricksentry.yml)"))
+        t.verdict = Verdict.worst([t.verdict, v])
+        assessment.verdict = Verdict.worst([x.verdict for x in assessment.tables])
+        self._remember(assessment)
+        self._save(assessment)
+
+    def _record_preview(self, sql: str, target: str, diff: TableDiff | None, assessment: Assessment,
                         sources: dict[str, Any] | None = None) -> None:
         """Note the preview in the ledger the Claude Code hook reads. Never fails the preview."""
         try:
@@ -342,11 +419,13 @@ class Bricksentry:
                 "ts": time.time(),
                 "fingerprint": fp,
                 "target": ledger.norm_table(target),
-                "base_version": (diff.pinned_versions or {}).get("base"),
+                "base_version": ((diff.pinned_versions or {}).get("base") if diff is not None
+                                 else self.backend.current_version(target)),
                 "verdict": assessment.verdict.value,
                 "id": assessment.id,
                 "rules": sorted({h.rule for h in assessment.hits}),
-                "added": diff.added_rows, "removed": diff.removed_rows, "changed": diff.changed_rows,
+                "added": diff.added_rows if diff else "?", "removed": diff.removed_rows if diff else "?",
+                "changed": diff.changed_rows if diff else "?",
                 "identity": self._identity(),
                 "sources": sources if sources is not None else
                 {"complete": False, "reason": "sources weren't recorded", "objects": {}},

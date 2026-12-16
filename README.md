@@ -373,6 +373,10 @@ s.preview_write("UPDATE main.sales.orders SET status = 'shipped' WHERE order_id 
 
 **Expected rows.** `expect` takes any of `added`, `removed` and `changed`. When the preview finds a different number, the rule `unexpected-row-count` fires with `needs_human`; set `expect_mismatch: block` (or `warn`) in bricksentry.yml to change that. Counts you leave out aren't checked. The CLI takes `--expect-added`, `--expect-removed` and `--expect-changed`.
 
+**Removal budget.** Each preview is judged on its own, so many small deletes could each pass while the table shrinks a lot. On a Delta table, a preview that removes rows also compares the table as it was 24 hours ago with the table after the write: more than 5% fewer rows fires `removal-budget` (`needs_human`). Inserts in the window count against deletes. Change it with `removal_budget: {window_hours: 24, max_pct: 5, verdict: needs_human}`, or turn it off with `removal_budget: false`.
+
+**A removed key column blocks.** A change that drops a key column (a `CREATE OR REPLACE TABLE` without it, say) can't be diffed row by row and breaks anything that joins on it, so it gets `block` with the rule `key-column-removed`, in previews and in CI.
+
 The Python API is for people: unlike the agent tools and the MCP server, its diffs include example rows (before and after values), so you can see what changed. Don't hand its output to an agent that shouldn't see the data; use the agent tools for that.
 
 ## Configuration
