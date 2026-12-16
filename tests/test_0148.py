@@ -130,3 +130,13 @@ def test_the_hook_sees_the_block(sentry):
     d = H.decide({"tool_name": "mcp__databricks__execute_sql", "tool_input": {"statement": sql}, "cwd": "/tmp"},
                  load_config=lambda c: sentry.config, make_backend=lambda c: sentry.backend, time_limit_s=5)
     assert d.kind == "deny"
+
+
+def test_maintenance_commits_are_not_counted_as_writes():
+    # On Databricks an OPTIMIZE (auto-compaction) can land between deletes; it removes no rows.
+    s = build([1000, 990, 990, 980, 970], [30, 4, 3, 2, 1], budget={"max_pct": 3})
+    s.backend.history = lambda table, limit=50: [
+        {"version": v, "timestamp": t.isoformat(), "operation": "OPTIMIZE" if v == 2 else "DELETE"}
+        for v, t in sorted(s.backend.stamps.items(), reverse=True)][:limit]
+    hit = rules(s.preview_write("DELETE FROM {{target}} WHERE id > 960", "s.t"))["removal-budget"]
+    assert "over 3 earlier write(s)" in hit["reason"], hit["reason"]
