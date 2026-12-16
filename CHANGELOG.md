@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.48 (2026-12-16)
 
 - **Removal budget across writes.** Each preview was judged alone, so thirty 1% deletes could each pass while the table lost about 26% of its rows. A preview that removes rows from a Delta table now also compares the table as it was `window_hours` ago (24) with the table after the write; more than `max_pct` (5%) fewer rows fires `removal-budget` (`needs_human`). Inserts in the window offset deletes. Set it with `removal_budget:` in bricksentry.yml, or `removal_budget: false` to turn it off. The message counts only data writes, not maintenance such as OPTIMIZE (checked on Databricks Premium, serverless).
 - **A removed key column blocks.** A change that dropped a key column stopped the preview with an error (and `diff-failed`, `needs_human`, in CI). It now gives `block` with the rule `key-column-removed`, and the hook denies the statement.

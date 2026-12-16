@@ -34,6 +34,27 @@ Please share what you see, especially from other clouds, classic compute and big
 - Workspace specifics (warehouse IDs, job IDs, users, internal table names) are left out on purpose.
 - **Reproduce it yourself:** [`scripts/verify_databricks.py`](scripts/verify_databricks.py) runs six of these checks on your own workspace (duplicate keys from a MERGE, the same MERGE done right, money moved between rows, a control change, and expected row counts that don't match and do), then confirms the table it previewed against wasn't changed. It works in one scratch schema it creates and drops, prints no hosts, IDs or emails, and exits 0 when everything passes. Genie Code wrote it and ran it in the 0.1.38 enterprise round (6 of 6 and the production check, about 3 minutes); it's in the repository as it ran, apart from the notebook's `%python` line. Results from other workspaces and clouds are welcome as GitHub issues.
 
+## Pre-release check of 0.1.48 on Databricks Premium (December 16, 2026)
+
+Run on a Databricks Premium workspace on AWS (serverless notebook, Serverless Starter Warehouse) against the merged commit 184ba6a, before the 0.1.48 release. The scratch schemas were dropped at the end. 10 of 10 checks passed.
+
+| Check | Result |
+| --- | --- |
+| `DESCRIBE HISTORY` timestamps read (string, `2026-12-16T20:41:36.000Z`) | pass |
+| 1,000 rows, three 1% deletes, then a fourth, with `max_pct: 3` | needs_human: 4.0% fewer rows than at version 0 |
+| A delete that stays within the default 5% | no removal-budget hit |
+| `verdict: block` in `removal_budget` | block |
+| Rows inserted back in the window, then a 1% delete | no removal-budget hit (inserts offset deletes) |
+| `removal_budget: false` | no removal-budget hit |
+| Production after all previews | unchanged, 1,000 rows |
+| CI: a candidate without the key column | block, `key-column-removed` |
+| Preview: `CREATE OR REPLACE TABLE ... AS SELECT` without the key column | block, `key-column-removed` |
+| Production after that preview | still has its key column |
+
+The run showed one wording issue: an automatic OPTIMIZE in the table history was counted as an earlier write in the message. The percentage was right; the count now includes data writes only (#30).
+
+The small-slice case from Deepak's re-test above is what the removal budget covers.
+
 ## Deepak's re-test of 0.1.44, 0.1.45 and 0.1.46 (December 16, 2026)
 
 Deepak ran his adversarial cases again on a Databricks Premium trial on AWS (serverless SQL warehouse), against 0.1.44, the 0.1.45 commit and the released 0.1.46 from PyPI. He dropped every test schema at the end, and no clones were left behind. The figures are his.
