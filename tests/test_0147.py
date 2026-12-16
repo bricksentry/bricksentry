@@ -219,3 +219,51 @@ def test_agent_keys_dont_override_configured_keys(sentry, backend):
         assert "keys_note" not in same
     finally:
         agent_tools.set_sentry(None)
+
+
+# ---- a column or key retyped between number types is compared as a number ---------------------
+
+
+@pytest.fixture
+def dec_backend():
+    from bricksentry.backends.duckdb_backend import DuckDBBackend
+
+    b = DuckDBBackend()
+    b.execute("CREATE SCHEMA s; CREATE SCHEMA sandbox")
+    b.execute("CREATE TABLE s.t AS SELECT CAST(i AS DECIMAL(12,2)) AS id, CAST(i * 1.25 AS DECIMAL(12,2)) AS amt "
+              "FROM range(1, 1001) t(i)")
+    return b
+
+
+def _preview(b, sql):
+    from bricksentry import Sentry
+
+    se = Sentry(Config.from_dict({"sandbox_schema": "sandbox", "tables": {"s.t": {"keys": ["id"]}}}), backend=b)
+    return se.preview_write(sql, "s.t")["tables"][0]["diff"]
+
+
+@pytest.mark.parametrize("new_type", ["DECIMAL(14,4)", "DOUBLE"])
+def test_number_column_retyped_with_same_values_is_unchanged(dec_backend, new_type):
+    d = _preview(dec_backend, f"CREATE OR REPLACE TABLE {{{{target}}}} AS SELECT id, CAST(amt AS {new_type}) AS amt "
+                              "FROM {{target}}")
+    assert d["changed_rows"] == 0 and "amt" in d["schema"]["type_changed"]
+
+
+def test_number_column_losing_digits_is_changed(dec_backend):
+    d = _preview(dec_backend, "CREATE OR REPLACE TABLE {{target}} AS SELECT id, CAST(amt AS DECIMAL(12,0)) AS amt "
+                              "FROM {{target}}")
+    assert d["changed_rows"] == 750  # 1.25 * i is whole only when i is a multiple of 4
+
+
+@pytest.mark.parametrize("new_type", ["DECIMAL(14,4)", "BIGINT"])
+def test_number_key_retyped_with_same_values_matches(dec_backend, new_type):
+    d = _preview(dec_backend, f"CREATE OR REPLACE TABLE {{{{target}}}} AS SELECT CAST(id AS {new_type}) AS id, amt "
+                              "FROM {{target}}")
+    assert (d["added_rows"], d["removed_rows"], d["changed_rows"]) == (0, 0, 0)
+    assert any("compared as numbers" in n for n in d["notes"])
+
+
+def test_number_key_with_a_changed_value_is_still_seen(dec_backend):
+    d = _preview(dec_backend, "CREATE OR REPLACE TABLE {{target}} AS SELECT CAST(id AS DECIMAL(14,4)) "
+                              "+ CASE WHEN id = 5 THEN 0.5 ELSE 0 END AS id, amt FROM {{target}}")
+    assert (d["added_rows"], d["removed_rows"]) == (1, 1)

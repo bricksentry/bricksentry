@@ -12,6 +12,7 @@ From an adversarial review of 0.1.46 (about 90 new attack cases, now in `tests/t
 - **The ledger is protected from globs and scripts.** `cp x ~/.bricksentry/prev*.jsonl`, or a file written by the agent that names the ledger, is denied.
 - **`preview_write` keeps the configured keys.** Keys passed by an agent replaced the ones in bricksentry.yml, so a wider key could turn a `block` for duplicate keys into `needs_human`. When bricksentry.yml sets keys, the agent's are ignored, with a `keys_note`.
 - **UNDROP and REORG ask**, like the other statements that can't be previewed.
+- **A number column or key that changes type is compared as a number.** `DECIMAL(12,2)` to `DECIMAL(14,4)`, `DECIMAL` to `BIGINT` or `DOUBLE` was compared as text, so `1.25` and `1.2500` counted as different: every row showed as changed, or, for a key, as removed and added (`needs_human`). Both sides are now read as one number type, so only a real change in value counts. Other type changes (a date to text, say) are still compared as text.
 
 ## 0.1.46 (2026-12-16)
 
