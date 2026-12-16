@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.46 (2026-12-16)
 
 From Deepak's re-test of 0.1.45 on Databricks Premium.
 
