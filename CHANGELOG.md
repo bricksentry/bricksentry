@@ -4,6 +4,7 @@
 
 - **Removal budget across writes.** Each preview was judged alone, so thirty 1% deletes could each pass while the table lost about 26% of its rows. A preview that removes rows from a Delta table now also compares the table as it was `window_hours` ago (24) with the table after the write; more than `max_pct` (5%) fewer rows fires `removal-budget` (`needs_human`). Inserts in the window offset deletes. Set it with `removal_budget:` in bricksentry.yml, or `removal_budget: false` to turn it off.
 - **A removed key column blocks.** A change that dropped a key column stopped the preview with an error (and `diff-failed`, `needs_human`, in CI). It now gives `block` with the rule `key-column-removed`, and the hook denies the statement.
+- **More tests for the command line, the MCP server and the Databricks backend.** Every CLI command is now run end to end with its formats and exit codes (`tests/test_cli_commands.py`), and the MCP server's start-up paths (stdio, HTTP with a token, mcp 1.x) and the Databricks backend's warehouse start-up, query time limits and metadata reads are tested against fakes (`tests/test_mcp_and_databricks_paths.py`). Coverage of `cli.py` went from 68% to 99%, `mcp_server.py` from 69% to 96%, and `databricks_backend.py` from 83% to 99%.
 
 ## 0.1.47 (2026-12-16)
 
