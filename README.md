@@ -75,7 +75,7 @@ bricksentry check-last-change main.sales.orders --version 42    # a specific ver
 bricksentry check-last-change main.sales.orders --since 2026-11-11T09:00:00Z --fail-on needs_human
 ```
 
-Keys come from `bricksentry.yml`, `--key`, or the table's `PRIMARY KEY` constraint. OPTIMIZE and VACUUM commits are skipped because they don't change data. If data changes landed after the version you check, the output warns you right above the `RESTORE`, because restoring would undo them too. Acting on an alert later? Run `check-last-change --version N` again first: it lists anything written since.
+Keys come from `bricksentry.yml`, `--key`, or the table's `PRIMARY KEY` constraint. OPTIMIZE and VACUUM commits are skipped because they don't change data. With `--since`, the first and last versions are compared as one change, and every version in between (up to 20) is also checked for duplicate and NULL keys: if readers could have seen more of either than before the run, the check asks a human (rule `intermediate-versions`), even when the final table is clean. If data changes landed after the version you check, the output warns you right above the `RESTORE`, because restoring would undo them too. Acting on an alert later? Run `check-last-change --version N` again first: it lists anything written since.
 
 ### Every feature on an HR pipeline
 
@@ -452,6 +452,8 @@ rules:
 
 `key_column_duplicates` guards against a key chosen too wide. With `keys: [order_id, region]`, a MERGE that matches on both columns can insert a second row for an existing `order_id`; by the pair nothing repeats, so `duplicate_keys` stays quiet. bricksentry also checks each column of a composite key that was unique before the change, and this condition fires when one stops being unique. A column that already repeated (such as `order_id` in `[order_id, line_no]`) is never flagged. The built-in templates send it to a human, and `strict` and `agent-safe` block it.
 
+`near_duplicate_keys` catches keys that look new but aren't: a key the change added that equals an existing key once case, surrounding spaces, invisible characters (zero-width space, BOM) and Unicode form (NFC/NFD) are ignored, such as `c001 ` or `C001` with a zero-width space next to `C001`. It runs only when the change adds rows and a key column is text, and compares the added keys with the whole production table (one extra join). Unicode form is checked for single-column text keys, on up to 1,000 added keys. `builtin:default` warns, `strict` and `agent-safe` ask a human.
+
 | The change | Verdict |
 |---|---|
 | A filter fix that changes 40 rows, nothing else | `pass` |
@@ -480,7 +482,7 @@ Use one directly with `policy: builtin:finance`, or write an editable copy with 
 
 ### Policy conditions
 
-`table` (glob) · `tag` · `downstream_tag` · `downstream_kind` · `downstream_count_gt` · `removed_pct_gt` · `added_pct_gt` · `changed_pct_gt` · `row_count_change_pct_gt` · `row_count_drop_pct_gt` · `column_removed` · `column_added` · `column_type_changed` · `duplicate_keys` · `key_column_duplicates` · `null_keys` · `sum_change_pct_gt` / `null_increase_gt` (optionally with `column`) · `changed_column` (glob) · `changed_column_tag` · `downstream_column_tag` · `offsetting_change` (`true`, or column globs) · `any_change` · `diff_error` · `lineage_error`
+`table` (glob) · `tag` · `downstream_tag` · `downstream_kind` · `downstream_count_gt` · `removed_pct_gt` · `added_pct_gt` · `changed_pct_gt` · `row_count_change_pct_gt` · `row_count_drop_pct_gt` · `column_removed` · `column_added` · `column_type_changed` · `duplicate_keys` · `key_column_duplicates` · `near_duplicate_keys` · `null_keys` · `sum_change_pct_gt` / `null_increase_gt` (optionally with `column`) · `changed_column` (glob) · `changed_column_tag` · `downstream_column_tag` · `offsetting_change` (`true`, or column globs) · `any_change` · `diff_error` · `lineage_error`
 
 **The pii and certified gates skip changes that change nothing.** In the default policy, `pii-table` (the table is tagged `pii`) and `certified-downstream` (it feeds something tagged `certified`) fire only when the diff shows a change: rows added, removed or changed, a schema change or new duplicate keys. A rebuild identical to production passes. A failed or missing diff still counts as a possible change. To require a review of every pull request touching a PII table regardless, add a rule without `any_change`: `{name: pii-review, when: {tag: pii}, then: needs_human}`.
 

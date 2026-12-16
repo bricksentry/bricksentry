@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import math
 import secrets
+from typing import Any
 
 from bricksentry.backends.base import Backend
 from bricksentry.models import ColumnChange, SchemaChange, Segment, TableDiff
@@ -259,8 +260,15 @@ def _diff(
     q = backend.quote
     pins = pins or {}
 
+    retyped_keys: list[str] = []
+
     def ref(tbl: str) -> str:
-        return backend.at_version(tbl, pins.get(tbl))
+        if not retyped_keys:
+            return backend.at_version(tbl, pins.get(tbl))
+        st = backend.string_type
+        sel = ", ".join(f"CAST({q(c)} AS {st}) AS {q(c)}" if c in retyped_keys else q(c)
+                        for c in (b_cols if tbl == base else c_cols))
+        return f"(SELECT {sel} FROM {backend.at_version(tbl, pins.get(tbl))})"
 
     known_cols = known_cols or {}
     b_cols = known_cols.get(base) or backend.columns_at(base, pins.get(base))
@@ -278,6 +286,20 @@ def _diff(
             k: (b_cols[k], c_cols[k]) for k in b_cols if k in c_cols and b_cols[k] != c_cols[k]
         },
     )
+    # A key column whose type changed (DATE -> STRING, say) can't be joined as it is: the engine
+    # casts one side to the other's type and can fail. Both sides read such keys as text (see ref()).
+    retyped_keys.extend(k for k in keys if k in schema.type_changed)
+
+    key_notes: list[str] = []
+    if retyped_keys:
+        key_notes.append(
+            "Key column(s) changed type: " + ", ".join(f"{k} ({b_cols[k]} -> {c_cols[k]})" for k in retyped_keys)
+            + ". Keys were compared as text, so a row whose key text changed shows as removed and added.")
+    float_keys = [k for k in keys if k not in retyped_keys and _is_float(b_cols.get(k, ""))]
+    if float_keys:
+        key_notes.append(
+            f"Key column(s) {', '.join(float_keys)} are floating-point. Keys are matched exactly, so a rounding-level "
+            "change shows as a removed and an added row (float_tolerance applies to other columns, not keys).")
     common = [c for c in b_cols if c in c_cols and c not in keys]
     if columns:
         common = [c for c in common if c in columns]
@@ -371,7 +393,7 @@ def _diff(
                 n = col_dupes(k, "c_src")
                 if n and col_dupes(k, "b_src") == 0:
                     key_col_dups[k] = n
-    notes: list[str] = []
+    notes: list[str] = list(key_notes)
     if key_col_dups and sample_pct:
         notes.append("Key columns that stopped being unique were checked on the sample only.")
     pair_copies = bool(dup_b or dup_c)
@@ -590,6 +612,14 @@ def _diff(
         for r in backend.query(sql):
             segments.append(Segment(column=seg, value=_jsonable_value(r["seg_value"]), affected_rows=int(r["n"])))
 
+    near_n, near_examples = 0, []
+    if int(j.get("added_rows") or 0) and any(_is_string(b_cols[k]) for k in keys):
+        try:
+            near_n, near_examples = _near_duplicates(backend, keys, b_cols, raw_ctes, ref(base), max_samples)
+        except Exception as e:  # a note, never a failed diff
+            first = str(e).strip().splitlines()[0][:200] if str(e).strip() else type(e).__name__
+            notes.append(f"Near-duplicate keys could not be checked. Engine said: {first}")
+
     return TableDiff(
         table=table or base,
         base=base,
@@ -612,7 +642,82 @@ def _diff(
         sampled_pct=sample_pct,
         notes=notes,
         not_compared=not_compared,
+        near_duplicate_keys=near_n,
+        near_duplicate_examples=near_examples,
     )
+
+
+# Characters that don't show but make two keys differ: zero-width space, non-joiner, joiner,
+# word joiner and the byte-order mark. A no-break space counts as a space.
+_INVISIBLE = ("\u200b", "\u200c", "\u200d", "\u2060", "\ufeff")
+
+
+def _norm_key_sql(expr: str, type_name: str) -> str:
+    if not _is_string(type_name):
+        return expr
+    for ch in _INVISIBLE:
+        expr = f"replace({expr}, '{ch}', '')"
+    return f"upper(trim(replace({expr}, '\u00a0', ' ')))"
+
+
+def _norm_key_py(v: Any) -> Any:
+    if not isinstance(v, str):
+        return v
+    for ch in _INVISIBLE:
+        v = v.replace(ch, "")
+    return v.replace("\u00a0", " ").strip(" ").upper()
+
+
+def _near_duplicates(backend: Backend, keys: list[str], b_cols: dict[str, str], raw_ctes: str, base_ref: str,
+                     max_examples: int) -> tuple[int, list[dict]]:
+    """Keys the change added that equal an existing key once case, surrounding spaces, invisible
+    characters and Unicode form are ignored. Added keys come from the (possibly sampled)
+    candidate; existing keys from the whole base table."""
+    q = backend.quote
+    kc = ", ".join(q(k) for k in keys)
+    exact = " AND ".join(f"b.{q(k)} IS NOT DISTINCT FROM n.{q(k)}" for k in keys)
+    # An anti-join written as a LEFT JOIN, which every engine plans well (no correlated subquery).
+    mark = q("__bs_m")
+    added = (f"{raw_ctes}, nk AS (SELECT DISTINCT {', '.join(f'n.{q(k)}' for k in keys)} FROM c_src n "
+             f"LEFT JOIN (SELECT DISTINCT {kc}, 1 AS {mark} FROM {base_ref}) b ON {exact} WHERE b.{mark} IS NULL)")
+    near_on = " AND ".join(f"{_norm_key_sql(f'b.{q(k)}', b_cols[k])} = {_norm_key_sql(f'n.{q(k)}', b_cols[k])}"
+                           for k in keys)
+    new_sel = ", ".join(f"n.{q(k)} AS {q(k)}" for k in keys)
+    old_sel = ", ".join(f"b.{q(k)} AS {q('existing_' + k)}" for k in keys)
+    pairs = f"SELECT {new_sel}, {old_sel} FROM nk n JOIN {base_ref} b ON {near_on}"
+    n = int(backend.scalar(f"{added} SELECT COUNT(*) AS n FROM (SELECT DISTINCT {kc} FROM ({pairs}) p) x") or 0)
+    examples = [_jsonable(r) for r in backend.query(f"{added} {pairs} LIMIT {max(int(max_examples), 0)}")] \
+        if n and max_examples > 0 else []
+
+    # Unicode form (NFC vs NFD) isn't something SQL engines normalise, so it's checked here, on up
+    # to 1,000 added keys, for a single text key.
+    if len(keys) == 1 and _is_string(b_cols[keys[0]]):
+        import unicodedata
+
+        k = keys[0]
+        found = {str(e.get(k)) for e in examples}
+        added_keys = [r[k] for r in backend.query(f"{added} SELECT {q(k)} FROM nk LIMIT 1000")]
+        forms: dict[str, Any] = {}
+        for v in added_keys:
+            if not isinstance(v, str) or v.isascii() or v in found:
+                continue
+            base_form = _norm_key_py(v)
+            for f in ("NFC", "NFD"):
+                other = unicodedata.normalize(f, base_form)
+                if other != base_form:
+                    forms.setdefault(other, v)
+        if forms:
+            lits = ", ".join("'" + f.replace("'", "''") + "'" for f in list(forms)[:1000])
+            rows = backend.query(f"SELECT {q(k)} AS existing FROM {base_ref} b "
+                                 f"WHERE {_norm_key_sql(f'b.{q(k)}', b_cols[k])} IN ({lits})")
+            for r in rows:
+                new = forms.get(_norm_key_py(r["existing"]))
+                if new is not None and new not in found:
+                    found.add(new)
+                    n += 1
+                    if len(examples) < max_examples:
+                        examples.append(_jsonable({k: new, f"existing_{k}": r["existing"]}))
+    return n, examples
 
 
 def _int(v):
@@ -638,6 +743,11 @@ def _is_complex(type_name: str) -> bool:
     t = type_name.lower().strip()
     return (t.startswith(("map", "struct", "array", "list", "variant", "union", "object", "json"))
             or "<" in t or t.endswith("]"))
+
+
+def _is_string(type_name: str) -> bool:
+    t = type_name.lower().strip()
+    return t in ("string", "text") or t.startswith(("varchar", "char", "nvarchar"))
 
 
 def _is_float(type_name: str) -> bool:

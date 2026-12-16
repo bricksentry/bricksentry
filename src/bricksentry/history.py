@@ -255,6 +255,50 @@ def _read_history(db: Any, table: str, limit: int) -> list[dict[str, Any]]:
         raise RuntimeError(f"Could not read the history of {table}: {first}") from None
 
 
+MAX_INTERMEDIATE = 20
+
+
+def _check_intermediate(db, table: str, keys: list[str], change: Change, a: Assessment) -> None:
+    """With ``since``, several versions are compared as one change (first against last), so a
+    version in between could have had duplicate or NULL keys that readers saw. Count both on each
+    version in between and ask a human if any had more than the version before the change."""
+    from bricksentry.diff import _key_stats
+    from bricksentry.models import RuleHit, Verdict
+
+    between = [v for v in change.versions if v != change.version]
+    if not between or not a.tables:
+        return
+    t = a.tables[0]
+    checked, skipped = between[-MAX_INTERMEDIATE:], between[:-MAX_INTERMEDIATE]
+    try:
+        _, nk0, dk0 = _key_stats(db, table, keys, change.base_version)
+        bad = []
+        for v in checked:
+            _, nk, dk = _key_stats(db, table, keys, v)
+            if dk > dk0 or nk > nk0:
+                bad.append(f"v{v} ({dk:,} duplicate key(s), {nk:,} NULL-key row(s))")
+    except Exception as e:  # pragma: no cover - a failed read is reported, not hidden
+        first = str(e).strip().splitlines()[0][:200] if str(e).strip() else type(e).__name__
+        bad, note = [], f"Versions in between ({', '.join(f'v{v}' for v in between)}) couldn't be checked: {first}"
+        t.hits.append(RuleHit("intermediate-versions", Verdict.NEEDS_HUMAN, t.table, note))
+    else:
+        if bad:
+            t.hits.append(RuleHit(
+                "intermediate-versions", Verdict.NEEDS_HUMAN, t.table,
+                f"a version in between had more duplicate or NULL keys than v{change.base_version} "
+                f"(v{change.base_version} had {dk0:,} and {nk0:,}): {', '.join(bad)}. The final table may be fine, "
+                "but readers could have seen these versions."))
+        note = (f"Versions in between ({', '.join(f'v{v}' for v in checked)}) were checked for duplicate and "
+                "NULL keys only.")
+        if skipped:
+            note += f" {len(skipped)} older version(s) in the window weren't checked."
+    if t.diff is not None:
+        t.diff.notes.append(note)
+    if t.hits and t.hits[-1].rule == "intermediate-versions":
+        t.verdict = Verdict.worst([t.verdict, Verdict.NEEDS_HUMAN])
+        a.verdict = Verdict.worst([x.verdict for x in a.tables])
+
+
 def check_change(
     sentry: Bricksentry,
     table: str,
@@ -304,6 +348,7 @@ def check_change(
                     f"or you may lack CREATE TABLE on {scratch}. ({str(e).strip()[:300]})") from None
         d = sentry.diff(base, cand, keys=list(keys), table=table, sample_pct=sample_pct)
         a = sentry.assess([table], diffs={table: d})
+        _check_intermediate(db, table, list(keys), change, a)
     finally:
         for t in (base, cand):
             try:
