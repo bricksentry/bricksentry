@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.49 (2026-12-16)
 
 From an adversarial run of 18 scenarios (A01-A18) against 0.1.48 on Databricks Premium. The probes are in `tests/test_0149.py`.
 
