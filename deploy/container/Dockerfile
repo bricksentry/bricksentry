@@ -12,7 +12,9 @@
 #     -v "$PWD/bricksentry.yml:/config/bricksentry.yml:ro" -e DATABRICKS_HOST -e DATABRICKS_TOKEN \
 #     bricksentry-mcp --config /config/bricksentry.yml --transport streamable-http --read-only
 
-FROM python:3.12-slim
+# The same official image from a mirror also works: --build-arg BASE=mirror.gcr.io/library/python:3.12-slim
+ARG BASE=python:3.12-slim
+FROM ${BASE}
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
 

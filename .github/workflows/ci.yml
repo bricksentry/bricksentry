@@ -54,7 +54,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build the MCP server image
-        run: docker build -f deploy/container/Dockerfile -t bricksentry-mcp:ci .
+        # Docker Hub refuses GitHub's runners at times (429 / 401 on its token endpoint), so CI pulls the
+        # same official image from Google's Docker Hub mirror.
+        run: >-
+          docker build -f deploy/container/Dockerfile -t bricksentry-mcp:ci
+          --build-arg BASE=mirror.gcr.io/library/python:3.12-slim .
       - name: Runs as non-root
         run: test "$(docker run --rm --entrypoint id bricksentry-mcp:ci -un)" = bricksentry
       - name: Serves the MCP tools over stdio
