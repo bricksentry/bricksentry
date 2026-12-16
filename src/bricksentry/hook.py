@@ -85,7 +85,8 @@ SQL_FIELDS = ("statement", "sql", "query", "sql_query", "sql_statement", "comman
 
 _RUNNER = re.compile(r"\b(databricks|dbsqlcli|dbsql)\b", re.I)
 _SQL_WRITE_ANYWHERE = re.compile(
-    r"\b(INSERT\s+(INTO|OVERWRITE)|MERGE\s+INTO|UPDATE\s+[`\"\w.\-]+\s+SET|DELETE\s+FROM|"
+    r"\b(INSERT\s+(WITH\s+SCHEMA\s+EVOLUTION\s+)?(INTO|OVERWRITE)|MERGE\s+(WITH\s+SCHEMA\s+EVOLUTION\s+)?INTO|"
+    r"UPDATE\s+[`\"\w.\-]+\s+SET|DELETE\s+FROM|"
     r"CREATE\s+OR\s+REPLACE\s+TABLE|REPLACE\s+TABLE|DROP\s+TABLE|TRUNCATE\s+TABLE|ALTER\s+TABLE|"
     r"RESTORE\s+TABLE|VACUUM|GRANT|REVOKE|COPY\s+INTO|EXECUTE\s+IMMEDIATE)\b",
     re.I,
@@ -99,6 +100,9 @@ _SQL_START = re.compile(
 # front of the write, or brackets around it. Their target is found with the SQL parser.
 _INDIRECT = re.compile(r"^\s*(\(|WITH\b|FROM\b)", re.I)
 _WRITE_WORD = re.compile(r"\b(INSERT|MERGE|UPDATE|DELETE|REPLACE)\b", re.I)
+# A statement that starts with a write word but isn't a form bricksentry knows (new syntax, say)
+# must not be waved through as a read.
+_STARTS_WITH_WRITE = re.compile(r"^\s*(INSERT|MERGE|UPDATE|DELETE)\b", re.I)
 # Statements that write in ways a preview can't reproduce.
 _UNPREVIEWABLE = re.compile(r"^\s*(EXECUTE\s+IMMEDIATE|CALL|COPY\s+INTO)\b", re.I)
 _DESTRUCTIVE = re.compile(r"^\s*(DROP|TRUNCATE|ALTER|GRANT|REVOKE|VACUUM|RESTORE)\b", re.I)
@@ -347,6 +351,9 @@ def decide_statement(sql: str, ctx: Context) -> Decision:
                          "which bricksentry can't preview. Put the write first (for example "
                          f"INSERT INTO {target} WITH c AS (...) SELECT ... FROM c), preview that statement, then "
                          "run it unchanged.")
+        if _STARTS_WITH_WRITE.match(head):
+            return _ask("this looks like a write, but bricksentry doesn't recognise its form, so it can't be "
+                        "matched to a preview. A person should confirm it.")
         return NOTHING  # a read, or a statement that creates a new table
     target = ledger.norm_table(m.group("target"))
     if sandbox and target.startswith(sandbox + "."):

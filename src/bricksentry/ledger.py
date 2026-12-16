@@ -37,6 +37,9 @@ def norm_table(name: str) -> str:
     return name.replace("`", "").replace('"', "").strip().lower()
 
 
+_INSERT_EVOLVE = re.compile(r"INSERT\s+WITH\s+SCHEMA\s+EVOLUTION\s+", re.I)
+
+
 def normalize(sql: str, target: str | None = None, dialect: str = "databricks") -> str | None:
     """The statement in a canonical form, or None if it can't be parsed as exactly one statement."""
     import sqlglot
@@ -46,6 +49,12 @@ def normalize(sql: str, target: str | None = None, dialect: str = "databricks") 
     if target and PLACEHOLDER in body:
         body = body.replace(PLACEHOLDER, target)
     body = body.rstrip().rstrip(";").strip()
+    # The SQL parser doesn't know INSERT WITH SCHEMA EVOLUTION (Databricks Runtime 18.1+). Parse it
+    # without the clause and mark the result, so it never matches the same INSERT without it.
+    prefix = ""
+    m = _INSERT_EVOLVE.match(body)
+    if m:
+        body, prefix = "INSERT " + body[m.end():], "/* WITH SCHEMA EVOLUTION */ "
     try:
         trees = [t for t in sqlglot.parse(body, read=dialect) if t is not None]
     except Exception:
@@ -60,7 +69,7 @@ def normalize(sql: str, target: str | None = None, dialect: str = "databricks") 
 
     try:
         tree = trees[0].transform(unquote)
-        return tree.sql(dialect=dialect, normalize=True, comments=False)
+        return prefix + tree.sql(dialect=dialect, normalize=True, comments=False)
     except Exception:
         return None
 

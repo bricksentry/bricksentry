@@ -10,10 +10,15 @@ Compares a *base* table (what production has now) with a *candidate* table
 * sample changed values per column
 * segment attribution ("most changes are in region = APAC")
 
-Sampling uses a deterministic hash on the keys, so both sides sample the same keys.
+Sampling uses a hash on the keys, so both sides sample the same keys. The hash is
+salted with a number chosen for each diff, so which keys fall in the sample can't be
+predicted (and a change can't be placed outside it on purpose).
 """
 
 from __future__ import annotations
+
+import math
+import secrets
 
 from bricksentry.backends.base import Backend
 from bricksentry.models import ColumnChange, SchemaChange, Segment, TableDiff
@@ -23,6 +28,11 @@ MAX_SAMPLE_COLUMNS = 10
 
 class DiffError(ValueError):
     pass
+
+
+def _new_sample_salt() -> int | None:
+    """A fresh salt for one sampled diff (tests replace this to get a fixed sample)."""
+    return secrets.randbelow(2**31 - 1) + 1
 
 
 def diff_tables(
@@ -42,9 +52,9 @@ def diff_tables(
     """Diff ``base`` against ``candidate``.
 
     With ``sample_pct``, only a hash sample of keys is compared. ``sample_guard``
-    (on by default) then checks a full-table checksum: if the sample shows no
-    change but the tables differ, the diff re-runs on every row, so a small change
-    outside the sample can never pass as "no change".
+    (on by default) then checks the whole table: if the sample shows no change but a
+    full-table checksum differs, or the full tables have duplicate or NULL keys, or a
+    row-count change the sample doesn't account for, the diff re-runs on every row.
     """
     # Pin both tables to the Delta version they have now, and read every query at that
     # version: a table rewritten while the diff runs must not mix two states into one
@@ -68,9 +78,10 @@ def diff_tables(
     prot = backend.protections([base, candidate])
     masked = {c: "masked" for p in prot.values() for c in p.get("masked", [])}
     filtered = [role for role, t in (("base", base), ("candidate", candidate)) if prot.get(t, {}).get("row_filter")]
+    salt = _new_sample_salt() if sample_pct else None
     d = _diff(backend, base, candidate, keys, table=table, sample_pct=sample_pct,
               segment_by=segment_by, max_samples=max_samples, columns=columns, pins=pins,
-              float_tolerance=float_tolerance, masked=masked, known_cols=known_cols)
+              float_tolerance=float_tolerance, masked=masked, known_cols=known_cols, sample_salt=salt)
     if filtered:
         d.row_filtered = filtered
         d.notes.append(
@@ -91,25 +102,70 @@ def _finish(backend, d, base, candidate, keys, pins, *, table, sample_pct, segme
     # Re-check the whole table whenever the sample shows no row changes, even if the
     # schema changed: a retyped column can still hide changed values outside the sample.
     rows_look_unchanged = d.added_rows == 0 and d.removed_rows == 0 and d.changed_rows == 0
-    if not (sample_pct and sample_guard and rows_look_unchanged):
+    if not (sample_pct and sample_guard):
         if d.sampled_pct:
             d.notes.append(_sample_counts_note(d))
         return d
-    cols = list(d.keys) + [c.column for c in d.columns]
-    try:
-        full = _full_fingerprints(backend, base, candidate, cols, pins, (known_cols or {}).get(base))
-    except Exception:  # can't checksum the whole table: compare every row instead
-        full = ("unknown", "different")
-    if full is None or full[0] == full[1]:
-        return d
+    if rows_look_unchanged:
+        cols = list(d.keys) + [c.column for c in d.columns]
+        try:
+            full = _full_fingerprints(backend, base, candidate, cols, pins, (known_cols or {}).get(base))
+        except Exception:  # can't checksum the whole table: compare every row instead
+            full = ("unknown", "different")
+        if full is None or full[0] == full[1]:
+            return d
+        why = f"The {sample_pct:g}% sample showed no row changes, but the full tables differ"
+    else:
+        # The sample shows changes. That alone used to end the check, so one change inside
+        # the sample hid anything outside it. Check what the sample can't stand in for on
+        # the whole table: duplicate and NULL keys, and the change in row count.
+        try:
+            why = _sample_misses(backend, d, base, candidate, keys, pins, float(sample_pct))
+        except Exception as e:  # can't check the whole table cheaply: compare every row instead
+            first = str(e).strip().splitlines()[0][:200] if str(e).strip() else type(e).__name__
+            why = f"The full-table check of the {sample_pct:g}% sample failed ({first})"
+        if why is None:
+            d.notes.append(_sample_counts_note(d))
+            return d
     full_d = _diff(backend, base, candidate, keys, table=table, sample_pct=None,
                    segment_by=segment_by, max_samples=max_samples, columns=columns, pins=pins,
                    float_tolerance=float_tolerance, masked=masked, known_cols=known_cols)
-    full_d.sample_note = (
-        f"The {sample_pct:g}% sample showed no row changes, but the full tables differ, "
-        "so the diff was re-run on all rows."
-    )
+    full_d.sample_note = f"{why}, so the diff was re-run on all rows."
     return full_d
+
+
+def _key_stats(backend: Backend, table: str, keys: list[str], pin: int | None) -> tuple[int, int, int]:
+    """(rows, rows with a NULL key, keys that appear more than once) over the whole table."""
+    q = backend.quote
+    ref = backend.at_version(table, pin)
+    kc = ", ".join(q(k) for k in keys)
+    any_null = " OR ".join(f"{q(k)} IS NULL" for k in keys)
+    r = backend.query(f"SELECT COUNT(*) AS n, SUM(CASE WHEN {any_null} THEN 1 ELSE 0 END) AS nk FROM {ref}")[0]
+    dk = backend.scalar(f"SELECT COUNT(*) AS n FROM (SELECT {kc} FROM {ref} GROUP BY {kc} HAVING COUNT(*) > 1) d")
+    return int(r.get("n") or 0), int(r.get("nk") or 0), int(dk or 0)
+
+
+def _sample_misses(backend: Backend, d: TableDiff, base: str, candidate: str, keys: list[str],
+                   pins: dict, pct: float) -> str | None:
+    """Why a sampled diff that shows changes can't stand for the whole table, or None if it can."""
+    pins = pins or {}
+    n_b, nk_b, dk_b = _key_stats(backend, base, keys, pins.get(base))
+    n_c, nk_c, dk_c = _key_stats(backend, candidate, keys, pins.get(candidate))
+    if dk_c > dk_b and not d.duplicate_keys_candidate > d.duplicate_keys_base:
+        return f"The {pct:g}% sample showed no new duplicate keys, but the full candidate table has {dk_c:,}"
+    if nk_c > nk_b and not d.null_keys_candidate > d.null_keys_base:
+        return f"The {pct:g}% sample showed no new NULL keys, but the full candidate table has {nk_c:,}"
+    # The sample's net row change, scaled up, should match the full tables' within sampling
+    # error (about 4 standard deviations of a Poisson count, scaled).
+    scale = 100.0 / pct if pct > 0 else 1.0
+    seen = d.added_rows + d.removed_rows
+    expected = (d.added_rows - d.removed_rows) * scale
+    allowed = 4.0 * scale * math.sqrt(seen + 1) + 1.0
+    actual = n_c - n_b
+    if abs(actual - expected) > allowed:
+        return (f"The {pct:g}% sample suggests a row-count change of about {round(expected):+,}, but the full tables "
+                f"changed by {actual:+,} rows")
+    return None
 
 
 def _sample_counts_note(d: TableDiff) -> str:
@@ -193,6 +249,7 @@ def _diff(
     float_tolerance: float | None = None,
     masked: dict[str, str] | None = None,
     known_cols: dict[str, dict[str, str]] | None = None,
+    sample_salt: int | None = None,
 ) -> TableDiff:
     if not keys:
         raise DiffError(
@@ -281,7 +338,7 @@ def _diff(
     kc = ", ".join(q(k) for k in keys)
 
     def sample_where() -> str:
-        return f" WHERE {backend.sample_predicate(keys, sample_pct)}" if sample_pct else ""
+        return f" WHERE {backend.sample_predicate(keys, sample_pct, salt=sample_salt)}" if sample_pct else ""
 
     def raw_cte(tbl: str, alias: str) -> str:
         return f"{alias} AS (SELECT *, 1 AS {present} FROM {ref(tbl)}{sample_where()})"
