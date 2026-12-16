@@ -34,6 +34,33 @@ Please share what you see, especially from other clouds, classic compute and big
 - Workspace specifics (warehouse IDs, job IDs, users, internal table names) are left out on purpose.
 - **Reproduce it yourself:** [`scripts/verify_databricks.py`](scripts/verify_databricks.py) runs six of these checks on your own workspace (duplicate keys from a MERGE, the same MERGE done right, money moved between rows, a control change, and expected row counts that don't match and do), then confirms the table it previewed against wasn't changed. It works in one scratch schema it creates and drops, prints no hosts, IDs or emails, and exits 0 when everything passes. Genie Code wrote it and ran it in the 0.1.38 enterprise round (6 of 6 and the production check, about 3 minutes); it's in the repository as it ran, apart from the notebook's `%python` line. Results from other workspaces and clouds are welcome as GitHub issues.
 
+## Deepak's re-test of 0.1.44, 0.1.45 and 0.1.46 (December 16, 2026)
+
+Deepak ran his adversarial cases again on a Databricks Premium trial on AWS (serverless SQL warehouse), against 0.1.44, the 0.1.45 commit and the released 0.1.46 from PyPI. He dropped every test schema at the end, and no clones were left behind. The figures are his.
+
+| Case | 0.1.44 | 0.1.45 commit | 0.1.46 |
+| --- | --- | --- | --- |
+| 200 duplicate keys plus a decoy row, 10% sample | pass (missed) | block, but counted 15 duplicates | block, 200 duplicates (whole-table count, with a note) |
+| 22,528 rows deleted plus a decoy, 10% sample | pass (missed) | needs_human, 2,217 removed (the sample's count) | needs_human, with a note scaling it to about 21,780 removed |
+| Twelve 5% deletes in a row | each needs_human; window 6,000 removed | same | same |
+| Look-alike keys (`'c001 '`, a zero-width space, NFD `CAFE`) | pass (missed) | warn (needs_human under strict), 3 found | same |
+| A DOUBLE key drifting in the last bit | 35 removed + 35 added | same, plus a note | same; the note says `float_tolerance` covers other columns, not keys (by design) |
+| A DATE key changed to `dd/MM/yyyy` text | crash | needs_human (row loss + type change) | same |
+| Duplicate keys in v1, healed in v2, `since` window | pass (missed) | needs_human (intermediate-versions) | same |
+| `INSERT ... REPLACE WHERE` | 250 changed | warn, 250 changed | same |
+| `MERGE WITH SCHEMA EVOLUTION` | refused | warn: 50 added, 50 changed, a column added | same |
+| `MERGE ... WHEN NOT MATCHED BY SOURCE THEN DELETE` | 50 / 950 / 50 | needs_human, same counts | same |
+| Rollback: `INSERT OVERWRITE` from the table `VERSION AS OF 0` | refused | refused | warn, 1,000 rows changed back (#24) |
+| Delete 60%, insert the rows back, `since` window | | pass (missed) | needs_human: v1 had 400 rows, both ends 1,000 |
+| Delete 60%, then `RESTORE` to v0 | | pass (missed) | needs_human |
+| Zero 60% of amounts, then fix them | | pass (missed) | needs_human: v1 sum 402,000 against 1,001,000 at both ends |
+| New look-alike pairs: `'X1'`/`'x1 '`, `'Y7'`/`'Y7'` + zero-width space | | pass (missed) | warn, 2 found each |
+| Trailing tab, full-width letters, a soft hyphen in the key | | pass (missed) | warn |
+| All the look-alike variants in one insert | | warn, 5 found | warn, 12 found |
+| Controls (two small inserts, a new key `Z999`) | | pass | pass |
+
+His conclusion on 0.1.46: nothing he tried let a bad write through. Each 5% slice was flagged on its own. A run of much smaller slices (1% each) passes slice by slice; a per-table budget for that is planned.
+
 ## Independent review: Deepak on 0.1.43 (December 12, 2026)
 
 Deepak, a data engineer we hadn't been in touch with, tested 0.1.43 on his own and published the results on Medium: [I Tried to Break a Data Safety Tool on Databricks. Here's What Happened.](https://medium.com/@deepakjonnadula2406/i-tried-to-break-a-data-safety-tool-on-databricks-heres-what-happened-91e374997e30) He worked in three layers, with every expected answer from his own SQL or Python: bricksentry's test suite, black-box tests on a laptop with DuckDB, and live runs on a Databricks Premium trial on AWS (serverless compute, the Serverless Starter SQL warehouse). The figures below are his.
