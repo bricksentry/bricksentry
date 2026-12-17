@@ -270,7 +270,8 @@ def _read_history(db: Any, table: str, limit: int) -> list[dict[str, Any]]:
         raise RuntimeError(f"Could not read the history of {table}: {first}") from None
 
 
-MAX_INTERMEDIATE = 20
+MAX_INTERMEDIATE = 20  # versions in between that get every check
+MAX_ROWS_ONLY = 200  # older ones that get the row count and totals (one scan each)
 
 
 INTERMEDIATE_ROW_DROP_PCT = 1.0  # as the default row-loss rule
@@ -303,7 +304,11 @@ def _check_intermediate(db, table: str, keys: list[str], change: Change, a: Asse
     version in between nets out of the result though readers saw it. For each version in between,
     count duplicate and NULL keys, rows and the totals of measure columns, and ask a human if any
     was worse than both ends of the window: more duplicate or NULL keys than before the run, fewer
-    rows than either end, or a total outside the range of the two ends."""
+    rows than either end, or a total outside the range of the two ends.
+
+    The newest ``MAX_INTERMEDIATE`` versions get every check. Older ones get the row count and
+    totals (one scan each, no grouping), up to ``MAX_ROWS_ONLY``, so harmless commits added after a
+    bad version can't push it out of reach. Versions beyond that aren't read at all: needs_human."""
     from bricksentry.diff import _key_stats
     from bricksentry.measures import is_measure
     from bricksentry.models import RuleHit, Verdict
@@ -312,7 +317,8 @@ def _check_intermediate(db, table: str, keys: list[str], change: Change, a: Asse
     if not between or not a.tables:
         return
     t = a.tables[0]
-    checked, skipped = between[-MAX_INTERMEDIATE:], between[:-MAX_INTERMEDIATE]
+    checked, older = between[-MAX_INTERMEDIATE:], between[:-MAX_INTERMEDIATE]
+    rows_only, skipped = older[-MAX_ROWS_ONLY:], older[:-MAX_ROWS_ONLY]
     try:
         cols = db.columns_at(table, change.base_version)
         measures = [c for c, ty in cols.items() if db.is_numeric(ty) and is_measure(c, keys, measures_cfg)]
@@ -321,14 +327,15 @@ def _check_intermediate(db, table: str, keys: list[str], change: Change, a: Asse
         n0, s0 = _version_profile(db, table, change.base_version, measures)
         n1, s1 = _version_profile(db, table, change.version, measures)
         bad = []
-        for v in checked:
-            _, nk, dk = _key_stats(db, table, keys, v)
-            n, sv = _version_profile(db, table, v, measures)
+        for v in rows_only + checked:
             why = []
-            if dk > dk0:
-                why.append(f"{dk:,} duplicate key(s)")
-            if nk > nk0:
-                why.append(f"{nk:,} NULL-key row(s)")
+            if v in checked:
+                _, nk, dk = _key_stats(db, table, keys, v)
+                if dk > dk0:
+                    why.append(f"{dk:,} duplicate key(s)")
+                if nk > nk0:
+                    why.append(f"{nk:,} NULL-key row(s)")
+            n, sv = _version_profile(db, table, v, measures)
             if n < min(n0, n1) - INTERMEDIATE_ROW_DROP_PCT / 100.0 * max(n0, n1, 1):
                 why.append(f"{n:,} rows (v{change.base_version} had {n0:,}, v{change.version} has {n1:,})")
             for c in measures:
@@ -345,10 +352,13 @@ def _check_intermediate(db, table: str, keys: list[str], change: Change, a: Asse
         if bad:
             t.hits.append(RuleHit(
                 "intermediate-versions", Verdict.NEEDS_HUMAN, t.table,
-                f"a version in between was worse than both ends of the window ({'; '.join(bad)}). The final table "
+                f"a version in between was worse than both ends of the window ({'; '.join(bad[:10])}"
+                f"{f'; and {len(bad) - 10} more' if len(bad) > 10 else ''}). The final table "
                 "may be fine, but readers could have seen these versions."))
-        note = (f"Versions in between ({', '.join(f'v{v}' for v in checked)}) were checked for duplicate and NULL "
+        note = (f"Versions in between ({_span(checked)}) were checked for duplicate and NULL "
                 "keys, row count and measure totals; other changes in them aren't compared.")
+        if rows_only:
+            note += f" Older versions ({_span(rows_only)}) were checked for row count and measure totals only."
         if skipped:
             note += f" {len(skipped)} older version(s) in the window weren't checked."
     if t.diff is not None:
@@ -356,14 +366,58 @@ def _check_intermediate(db, table: str, keys: list[str], change: Change, a: Asse
     if t.hits and t.hits[-1].rule == "intermediate-versions":
         t.verdict = Verdict.worst([t.verdict, Verdict.NEEDS_HUMAN])
     if skipped:
-        # Not silent: a pass would read as "every version was checked". A warning, not a stop,
-        # because busy tables (many small appends) cross this limit every day.
+        # Nothing at all was read for these: a bad version can hide there, so a person looks.
+        t.hits.append(RuleHit(
+            "intermediate-versions-unchecked", Verdict.NEEDS_HUMAN, t.table,
+            f"{len(skipped)} of the {len(between)} versions in between ({_span(skipped)}) weren't read; "
+            f"only the last {MAX_INTERMEDIATE + MAX_ROWS_ONLY:,} are. Narrow the window with --since to check them."))
+        t.verdict = Verdict.worst([t.verdict, Verdict.NEEDS_HUMAN])
+    elif rows_only:
+        # Not silent: a pass would read as "every check ran on every version".
         t.hits.append(RuleHit(
             "intermediate-versions-unchecked", Verdict.WARN, t.table,
-            f"{len(skipped)} of the {len(between)} versions in between "
-            f"(v{skipped[0]}..v{skipped[-1]}) weren't checked; only the last {MAX_INTERMEDIATE} are. "
-            "Narrow the window with --since to check them."))
+            f"{len(rows_only)} of the {len(between)} versions in between ({_span(rows_only)}) were checked for "
+            f"row count and measure totals only, not duplicate or NULL keys; the last {MAX_INTERMEDIATE} get "
+            "every check. Narrow the window with --since to check them fully."))
         t.verdict = Verdict.worst([t.verdict, Verdict.WARN])
+    a.verdict = Verdict.worst([x.verdict for x in a.tables])
+
+
+def _span(versions: list[int]) -> str:
+    if len(versions) <= 3:
+        return ", ".join(f"v{v}" for v in versions)
+    return f"v{versions[0]}..v{versions[-1]}"
+
+
+# Schema operations that can take a column away under its old name.
+_COLUMN_GONE_OPS = ("RENAME COLUMN", "CHANGE COLUMN", "DROP COLUMNS", "REPLACE COLUMNS")
+
+
+def _check_key_still_there(db, table: str, keys: list[str], history: list[dict[str, Any]], change: Change,
+                           a: Assessment) -> None:
+    """A key column renamed or dropped by a schema change (RENAME COLUMN counts as a setting, not
+    a data change, so the diff never sees it) breaks every join on the key: block, as a CTAS
+    that drops the key does."""
+    from bricksentry.models import RuleHit, Verdict
+
+    if not a.tables or any(h.rule == "key-column-removed" for h in a.tables[0].hits):
+        return
+    try:
+        cols = {c.lower() for c in db.columns_at(table, None)}
+    except Exception:
+        return
+    gone = [k for k in keys if k.lower() not in cols]
+    if not gone:
+        return
+    ops = [f"v{h.get('version')} {str(h.get('operation') or '').upper()}" for h in history
+           if str(h.get("operation") or "").upper() in _COLUMN_GONE_OPS]
+    where = f" ({', '.join(ops[:3])})" if ops else ""
+    t = a.tables[0]
+    t.hits.append(RuleHit(
+        "key-column-removed", Verdict.BLOCK, t.table,
+        f"key column(s) {', '.join(gone)} are no longer in {table}{where}: rows can't be matched on them, and "
+        "anything that joins on them breaks. If the rename was intended, update the keys in bricksentry.yml."))
+    t.verdict = Verdict.BLOCK
     a.verdict = Verdict.worst([x.verdict for x in a.tables])
 
 
@@ -414,9 +468,16 @@ def check_change(
                 raise RuntimeError(
                     f"Could not read version {v} of {table}: its files may have been removed by VACUUM, "
                     f"or you may lack CREATE TABLE on {scratch}. ({str(e).strip()[:300]})") from None
-        d = sentry.diff(base, cand, keys=list(keys), table=table, sample_pct=sample_pct)
-        a = sentry.assess([table], diffs={table: d})
-        _check_intermediate(db, table, list(keys), change, a, sentry.config.spec(table).measures)
+        from bricksentry.diff import KeyColumnRemoved
+
+        try:
+            d = sentry.diff(base, cand, keys=list(keys), table=table, sample_pct=sample_pct)
+        except KeyColumnRemoved as e:
+            a = sentry.assess([table], errors={table: e})
+        else:
+            a = sentry.assess([table], diffs={table: d})
+            _check_intermediate(db, table, list(keys), change, a, sentry.config.spec(table).measures)
+        _check_key_still_there(db, table, list(keys), history, change, a)
     finally:
         for t in (base, cand):
             try:

@@ -456,7 +456,7 @@ rules:
 
 `key_column_duplicates` guards against a key chosen too wide. With `keys: [order_id, region]`, a MERGE that matches on both columns can insert a second row for an existing `order_id`; by the pair nothing repeats, so `duplicate_keys` stays quiet. bricksentry also checks each column of a composite key that was unique before the change, and this condition fires when one stops being unique. A column that already repeated (such as `order_id` in `[order_id, line_no]`) is never flagged. The built-in templates send it to a human, and `strict` and `agent-safe` block it.
 
-`near_duplicate_keys` catches keys that look new but aren't: a key the change added that equals an existing key, or another key added by the same change, once case, surrounding whitespace (spaces, tabs, line breaks, no-break spaces), invisible characters (zero-width characters, BOM, soft hyphen) and Unicode form (NFC/NFD, and NFKC for look-alikes such as full-width letters) are ignored, such as `c001 ` or `C001` with a zero-width space next to `C001`. It runs only when the change adds rows and a key column is text, and compares the added keys with the whole production table (one extra join). Unicode form is checked for single-column text keys, on up to 1,000 added keys. `builtin:default` warns, `strict` and `agent-safe` ask a human.
+`near_duplicate_keys` catches keys that look new but aren't: a key the change added that equals an existing key, or another key added by the same change, once case, surrounding whitespace (spaces, tabs, line breaks, no-break spaces), invisible characters (zero-width characters, BOM, soft hyphen) and Unicode form (NFC/NFD, and NFKC for look-alikes such as full-width letters) are ignored, such as `c001 ` or `C001` with a zero-width space next to `C001`. It runs only when the change adds rows and a key column is text, and compares the added keys with the whole production table (one extra join). Unicode form is checked for single-column text keys, on up to 1,000 added keys. `builtin:default` warns, `strict` and `agent-safe` ask a human. With `sample_pct`, look-alike keys are counted on the whole table, as duplicate and NULL keys are. For a table whose IDs are case- or space-sensitive on purpose, set `near_duplicate_keys: false` under its entry in `tables:`.
 
 | The change | Verdict |
 |---|---|
@@ -478,7 +478,7 @@ Start from a ready-made policy instead of writing one:
 | `strict` | Production-critical pipelines: small changes need a human, failed checks block |
 | `pii` | Tables with personal data: any change to a `pii`-tagged table, or one feeding it, needs a human |
 | `certified` | Certified or gold tables that dashboards and AI rely on |
-| `finance` | Revenue and money tables: totals can't move quietly, double counting is blocked |
+| `finance` | Revenue and money tables: totals can't move quietly, money moved between rows asks (`offsetting-change`), double counting is blocked |
 
 Use one directly with `policy: builtin:finance`, or write an editable copy with `bricksentry init --policy finance`. `bricksentry policies finance` prints it. Tags come from Unity Catalog, so tag your tables `pii` or `certified` for those templates to apply.
 

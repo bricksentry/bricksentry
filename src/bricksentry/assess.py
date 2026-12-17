@@ -62,6 +62,9 @@ class Bricksentry:
             sample_guard=self.config.sample_guard,
             float_tolerance=self.config.float_tolerance,
         )
+        if not spec.near_duplicate_keys and d.near_duplicate_keys:
+            d.near_duplicate_keys, d.near_duplicate_examples = 0, []
+            d.notes.append(f"Look-alike keys aren't flagged for {d.table} (near_duplicate_keys: false).")
         self._diffs[d.table] = d
         return d
 
@@ -144,7 +147,7 @@ class Bricksentry:
             if removed_keys is not None:
                 hits = [h for h in hits if h.rule != "diff-failed"] + [RuleHit(
                     "key-column-removed", Verdict.BLOCK, table,
-                    f"the change removes key column(s) {', '.join(removed_keys.columns)}")]
+                    removed_keys.reason or f"the change removes key column(s) {', '.join(removed_keys.columns)}")]
                 verdict = Verdict.worst([h.verdict for h in hits])
             summary = (explain_diff(diff, measures) if diff else f"{table}: diff unavailable ({err}).") + " " + (
                 f"{table}: blast radius unknown, lineage lookup failed ({lineage_err})."

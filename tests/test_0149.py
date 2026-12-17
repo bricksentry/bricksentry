@@ -11,7 +11,7 @@ import pytest
 from bricksentry import Config, Sentry
 from bricksentry import hook as H
 from bricksentry.backends.duckdb_backend import DuckDBBackend
-from bricksentry.diff import _common_number_type
+from bricksentry.diff import NUMBER_TEXT, _common_number_type
 
 
 class Versioned(DuckDBBackend):
@@ -175,9 +175,9 @@ def test_unchecked_versions_in_a_since_window_warn():
 def test_common_number_type_never_overflows():
     assert _common_number_type("decimal(12,2)", "decimal(14,4)") == "DECIMAL(38,4)"
     assert _common_number_type("decimal(38,0)", "decimal(38,0)") == "DECIMAL(38,0)"
-    assert _common_number_type("decimal(38,0)", "decimal(38,18)") is None  # compared as text
+    assert _common_number_type("decimal(38,0)", "decimal(38,18)") == NUMBER_TEXT
     assert _common_number_type("bigint", "decimal(20,18)") == "DECIMAL(38,18)"
-    assert _common_number_type("hugeint", "decimal(10,2)") is None
+    assert _common_number_type("hugeint", "decimal(10,2)") == NUMBER_TEXT
 
 
 def test_38_digit_decimal_retyped_is_compared_not_failed():

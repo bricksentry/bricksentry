@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+From Deepak's re-test of 0.1.49 on Databricks Premium (three private reports and #35). The cases are in `tests/test_0150.py`.
+
+- **A lossy number retype shows its changes.** A column retyped between number types was read on both sides as one type that couldn't always hold the old values: `BIGINT` to `DOUBLE` above 2^53 rounded alike on both sides (0 changed rows for 1,000 rewritten values), and decimals past 18 places were rounded away by an 18-digit scale cap. A common type is now used only when it holds both sides exactly (any scale that fits in 38 digits; a `DOUBLE` only next to an exact type of 15 digits or fewer). Otherwise values are compared as written out, with trailing zeros after the point removed.
+- **Wide decimal retypes count only real changes.** `DECIMAL(38,0)` to `DECIMAL(38,18)` with unchanged values reported every row as changed in 0.1.49 (compared as plain text). The written-out comparison above makes `100` and `100.000000000000000000` equal, so 10 real changes show as 10.
+- **A renamed key column blocks.** `RENAME COLUMN` counts as a setting, not a data change, so `check-last-change` (with or without `--since`) passed after the key column was renamed, and a preview raised an error instead of giving a verdict. A configured key that is no longer in the table now gives `key-column-removed` (`block`), naming the schema change, in `check-last-change`; a preview gives the same verdict.
+- **Padding a `--since` window can't hide a bad version.** With more than 20 versions in between, the older ones were skipped, so a bad version followed by 25 harmless commits dropped from `needs_human` to `warn`. Older versions now get the row count and measure-total checks (one scan each, up to 200 more); only versions beyond that are skipped, and those give `intermediate-versions-unchecked` with `needs_human`.
+- **`finance` and `certified` ask about money moved between rows.** Both templates now include `offsetting-change` (`needs_human`): a balance moved from one row to another passed because the total didn't change.
+- **Sampled runs count look-alike keys on the whole table.** With `sample_pct: 10`, 200 look-alike keys counted as 18. They are now counted on the whole table, as duplicate and NULL keys are.
+- **`near_duplicate_keys: false` per table.** For tables whose IDs are case-sensitive on purpose (`Ab3xQ` next to `aB3xQ`), set it under the table in `tables:` to stop the look-alike warning there.
+
 ## 0.1.49 (2026-12-16)
 
 From an adversarial run of 18 scenarios (A01-A18) against 0.1.48 on Databricks Premium. The probes are in `tests/test_0149.py`.
