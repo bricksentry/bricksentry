@@ -34,6 +34,37 @@ Please share what you see, especially from other clouds, classic compute and big
 - Workspace specifics (warehouse IDs, job IDs, users, internal table names) are left out on purpose.
 - **Reproduce it yourself:** [`scripts/verify_databricks.py`](scripts/verify_databricks.py) runs six of these checks on your own workspace (duplicate keys from a MERGE, the same MERGE done right, money moved between rows, a control change, and expected row counts that don't match and do), then confirms the table it previewed against wasn't changed. It works in one scratch schema it creates and drops, prints no hosts, IDs or emails, and exits 0 when everything passes. Genie Code wrote it and ran it in the 0.1.38 enterprise round (6 of 6 and the production check, about 3 minutes); it's in the repository as it ran, apart from the notebook's `%python` line. Results from other workspaces and clouds are welcome as GitHub issues.
 
+## Independent re-test: Deepak on 0.1.50 (December 17, 2026)
+
+Deepak re-ran every adversarial test from his earlier rounds against 0.1.50. He used a Databricks Premium trial on AWS (serverless notebooks, Serverless Starter Warehouse) and installed from the 0.1.50 release commit f80503d. Databricks' package mirror didn't have 0.1.50 yet, though PyPI did. He used four notebooks. Every test schema was dropped at the end and no clones were left behind. The figures are his. **All 9 findings from 0.1.49 are fixed, and no new issue was found.**
+
+| # | Finding on 0.1.49 | 0.1.50 |
+| --- | --- | --- |
+| 1 | `BIGINT` to `DOUBLE` above 2^53: 0 changed | 1,000 changed, warn |
+| 2 | `DECIMAL(30,20)` to `DECIMAL(31,20)`, changes in the 19th-20th place: 10 of 1,000 | 1,000 changed |
+| 3 | `DECIMAL(38,0)` to `DECIMAL(38,18)`, same values: all 1,000 "changed" | 0 changed; with 10 real changes, 10 |
+| 4 | Key column renamed: `check-last-change` and `--since` pass | block, `key-column-removed` (both) |
+| 5 | Preview after the rename raised `DiffError` | block, `key-column-removed` |
+| 6 | Bad version followed by 25 inserts: only warn | needs_human (`intermediate-versions`: v1 had 400 rows) |
+| 7 | `finance` passed 5,000 moved between accounts | needs_human, `offsetting-change` |
+| 8 | Sampled run counted 18 of 200 look-alike keys | 200 (whole table) |
+| 9 | No per-table way to turn off look-alike warnings | `near_duplicate_keys: false`: pass (warn without it) |
+
+Everything he had checked before gave the same results on 0.1.50:
+
+| Area | 0.1.50 |
+| --- | --- |
+| His original 7 cases | Identical to 0.1.46. Sampled duplicates block with 200 counted. A sampled mass delete gets needs_human. Look-alikes warn (needs_human under strict). A float key gives 35 + 35 with a note. A retyped date key gets needs_human. A healed bad version gets needs_human. REPLACE WHERE shows 250 changed. Schema evolution shows 50/50 plus the column. NOT MATCHED BY SOURCE shows 50/950/50. A rollback shows 1,000 changed back. Twelve 5% slices all get needs_human. The window shows 6,000 removed. |
+| `--since` follow-up | Delete-then-reinsert, delete-then-RESTORE, zero-then-fix and NULL keys all get needs_human. The controls pass. All 10 look-alike variants warn, a genuinely new key passes, and all of them at once are 12 found. |
+| Removal budget | Rewritten keys: 5% fires, 2% doesn't. One MERGE removing 4% and adding 4% fires. Two deletes against a 3% budget fire. Per-table `false` and 10% turn it off for that table. `verdict: warn` fires. A short window is off. A composite key fires. At 1,012 versions it says "couldn't check". |
+| Versions in between | A 0.9% dip passes and 1.1% gets needs_human. A total +4.9% passes and +5.1% gets needs_human. Ten 0.9% dips pass (by design). |
+| check-last-change | CREATE OR REPLACE without SELECT, TRUNCATE and an empty REPLACE WHERE get needs_human with 1,000 removed. DROP COLUMN gets needs_human. |
+| Rollback previews | TIMESTAMP AS OF, `{{target}} VERSION AS OF`, and after two schema changes: 1,000 changed back. A RESTORE statement is refused with a pointer to `rollback_plan`. |
+| Agent keys | A wider agent key is ignored with a `keys_note`; the configured key blocks 20 duplicates. |
+| Unity Catalog tags | A pii table gets needs_human (untagged: pass). Certified gets needs_human, or block on a type change. A pii column gets needs_human (another column: pass). Finance double counting blocks. |
+
+Not covered in this round: classic compute, Azure or GCP, a second identity, `bundle deploy`, pull-request comments, and the Claude Code hook paths through an MCP tool (these are covered by the unit tests).
+
 ## Deepak's re-test of 0.1.49, and the 0.1.50 pre-release check (December 17, 2026)
 
 Deepak tested the released 0.1.49 on a Databricks Premium trial on AWS (serverless notebook, Serverless Starter Warehouse) and reported three private findings and #35. Most features behaved as documented. That included the removal budget catching keys rewritten instead of deleted, "couldn't check" at 1,012 versions, per-table budgets, rollback previews and configured keys overriding an agent's. The figures in the 0.1.49 column are his. Before the 0.1.50 release the same cases were run against the merged commit a937fdc on a Databricks Premium workspace (AWS, serverless): 11 of 11 passed, and the scratch schemas were dropped at the end.
