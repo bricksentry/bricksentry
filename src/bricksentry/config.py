@@ -44,7 +44,7 @@ TOP_LEVEL_KEYS = {
     "assessment_store", "max_samples", "lineage", "tables", "policy", "notify", "agent_tables", "float_tolerance",
     "hook", "expect_mismatch", "removal_budget",
 }
-TABLE_KEYS = {"keys", "key", "segment_by", "paths", "candidate", "measures", "removal_budget"}
+TABLE_KEYS = {"keys", "key", "segment_by", "paths", "candidate", "measures", "removal_budget", "near_duplicate_keys"}
 HOOK_KEYS = {"enabled", "max_age_minutes", "check_version", "check_identity", "sql_tools"}
 NOTIFY_KEYS = {"on", "slack_webhook", "teams_webhook", "mentions", "run_url"}
 LINEAGE_KEYS = {
@@ -109,6 +109,12 @@ def _removal_budget(v: Any) -> dict[str, Any] | None:
         raise ValueError(f"removal_budget: verdict must be warn, needs_human or block, got {d['verdict']!r}")
     d["verdict"] = str(d["verdict"]).strip().lower()
     return d
+
+
+def _flag(where: str, v: Any) -> bool:
+    if isinstance(v, bool):
+        return v
+    raise ValueError(f"{where} must be true or false, got {v!r}")
 
 
 def _table_budget(name: str, spec: dict[str, Any], top: Any) -> dict[str, Any] | bool | None:
@@ -196,6 +202,8 @@ class TableSpec:
     measures: list[str] | str | None = None  # columns whose totals matter; "all" for every numeric column
     # this table's own removal budget: None = use the top-level one, False = off for this table
     removal_budget: dict[str, Any] | bool | None = None
+    # false: don't flag look-alike keys for this table (IDs where case or spacing is meaningful)
+    near_duplicate_keys: bool = True
 
 
 @dataclass
@@ -240,6 +248,7 @@ class Config:
                 candidate=spec.get("candidate"),
                 measures=_measures(spec.get("measures")),
                 removal_budget=_table_budget(name, spec, data.get("removal_budget")),
+                near_duplicate_keys=_flag(f"tables.{name}.near_duplicate_keys", spec.get("near_duplicate_keys", True)),
             )
         policy = data.get("policy")
         if isinstance(policy, str):

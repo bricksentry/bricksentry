@@ -36,9 +36,11 @@ class KeyColumnRemoved(DiffError):
     """The candidate lost a key column the base has: rows can't be matched, and readers that
     join on it break. Assessments turn this into a ``block``."""
 
-    def __init__(self, message: str, columns: list[str]):
+    def __init__(self, message: str, columns: list[str], reason: str | None = None):
         super().__init__(message)
         self.columns = columns
+        # the rule hit's text; None = "the change removes key column(s) ..."
+        self.reason = reason
 
 
 def _new_sample_salt() -> int | None:
@@ -283,7 +285,7 @@ def _diff(
     def ref(tbl: str) -> str:
         if not retyped_keys:
             return backend.at_version(tbl, pins.get(tbl))
-        sel = ", ".join(f"CAST({q(c)} AS {retyped_as[c]}) AS {q(c)}" if c in retyped_keys else q(c)
+        sel = ", ".join(f"{_as_common(backend, q(c), retyped_as[c])} AS {q(c)}" if c in retyped_keys else q(c)
                         for c in (b_cols if tbl == base else c_cols))
         return f"(SELECT {sel} FROM {backend.at_version(tbl, pins.get(tbl))})"
 
@@ -298,6 +300,14 @@ def _diff(
         raise KeyColumnRemoved(
             f"The change removes key column(s) {removed_keys} from {table or base}: rows can't be matched, "
             "and anything that joins on them breaks.", removed_keys)
+    gone = [k for k in missing if k not in b_cols and _resolve(k, c_cols) not in c_cols]
+    if gone and len(gone) == len(missing):
+        # On neither side: renamed or dropped before this change (or a key mistyped in
+        # bricksentry.yml). Rows still can't be matched, so it gets a verdict, not an error.
+        raise KeyColumnRemoved(
+            f"Key column(s) {gone} aren't in {table or base}: renamed or dropped earlier, or misnamed in "
+            "bricksentry.yml. Rows can't be matched; if the key was renamed on purpose, update its keys.",
+            gone, reason=f"key column(s) {', '.join(gone)} aren't in the table (renamed or dropped?)")
     if missing:
         raise DiffError(f"Key column(s) {missing} not present in both {base} and {candidate}")
 
@@ -340,7 +350,7 @@ def _diff(
         bc, cc = f"b.{q(col)}", f"c.{q(col)}"
         if col in schema.type_changed:
             st = retyped_as[col]
-            return f"CAST({bc} AS {st}) IS DISTINCT FROM CAST({cc} AS {st})"
+            return f"{_as_common(backend, bc, st)} IS DISTINCT FROM {_as_common(backend, cc, st)}"
         t = b_cols[col]
         bc, cc = backend.canon(bc, t), backend.canon(cc, t)
         if float_tolerance and _is_float(t):
@@ -647,7 +657,16 @@ def _diff(
     near_n, near_examples = 0, []
     if int(j.get("added_rows") or 0) and any(_is_string(b_cols[k]) for k in keys):
         try:
-            near_n, near_examples = _near_duplicates(backend, keys, b_cols, raw_ctes, ref(base), max_samples)
+            if sample_pct:
+                # The sample would count only its own share of look-alike keys (18 of 200), so
+                # they're counted on the whole table, as duplicate and NULL keys are.
+                full_ctes = (f"WITH b_src AS (SELECT *, 1 AS {present} FROM {ref(base)}), "
+                             f"c_src AS (SELECT *, 1 AS {present} FROM {ref(candidate)})")
+                near_n, near_examples = _near_duplicates(backend, keys, b_cols, full_ctes, ref(base), max_samples)
+                if near_n:
+                    notes.append("Near-duplicate keys were counted on the whole table, not the sample.")
+            else:
+                near_n, near_examples = _near_duplicates(backend, keys, b_cols, raw_ctes, ref(base), max_samples)
         except Exception as e:  # a note, never a failed diff
             first = str(e).strip().splitlines()[0][:200] if str(e).strip() else type(e).__name__
             notes.append(f"Near-duplicate keys could not be checked. Engine said: {first}")
@@ -849,22 +868,46 @@ def _number_scale(type_name: str) -> int | None:
     return None
 
 
+# Read a retyped number column as its value written out: text with trailing zeros after the
+# point removed, so 1.50 and 1.5000 match but 9007199254740993 and 9007199254740992 don't.
+NUMBER_TEXT = "__number_text__"
+
+
 def _common_number_type(a: str, b: str) -> str | None:
-    """One type that holds the values of both number types, or None when either isn't a number."""
+    """How both sides of a column retyped between number types are compared: one type that
+    holds every value of both exactly, ``NUMBER_TEXT`` when no such type exists, or None
+    when either isn't a number."""
     sa, sb = _number_scale(a), _number_scale(b)
     fa, fb = _is_float(a), _is_float(b)
     if sa is not None and sb is not None:
-        # DECIMAL holds 38 digits in all. Keep every digit before the point and the larger scale
-        # (capped at 18); when both don't fit (DECIMAL(38,0) -> DECIMAL(38,18)), compare as text,
-        # which may report a value as changed but never misses one, rather than overflow.
-        scale = min(max(sa, sb), 18)
+        # DECIMAL holds 38 digits in all: every digit before the point and the larger scale
+        # must fit, or values would round (scale) or overflow (whole digits).
+        scale = max(sa, sb)
         whole = max(_int_digits(a) or 0, _int_digits(b) or 0)
         if whole + scale > 38:
-            return None
+            return NUMBER_TEXT
         return f"DECIMAL(38,{scale})"
-    if (sa is not None or fa) and (sb is not None or fb):
+    if fa and fb:
         return "DOUBLE"
+    if (sa is not None or fa) and (sb is not None or fb):
+        # A DOUBLE holds about 15 significant digits exactly. A wider exact type read as DOUBLE
+        # rounds on both sides alike (BIGINT 2^53 + 1 and 2^53 + 2 become the same DOUBLE),
+        # hiding the change, so wide values are compared by their written-out value instead.
+        exact = a if sa is not None else b
+        if (_int_digits(exact) or 0) + (_number_scale(exact) or 0) <= 15:
+            return "DOUBLE"
+        return NUMBER_TEXT
     return None
+
+
+def _number_text(backend: Backend, expr: str) -> str:
+    """``expr`` (a number) as text with trailing zeros after the point removed."""
+    t = f"CAST({expr} AS {backend.string_type})"
+    return f"(CASE WHEN {t} LIKE '%.%' THEN TRIM(TRAILING '.' FROM TRIM(TRAILING '0' FROM {t})) ELSE {t} END)"
+
+
+def _as_common(backend: Backend, expr: str, how: str) -> str:
+    return _number_text(backend, expr) if how == NUMBER_TEXT else f"CAST({expr} AS {how})"
 
 
 def _is_float(type_name: str) -> bool:
