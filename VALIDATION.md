@@ -34,6 +34,24 @@ Please share what you see, especially from other clouds, classic compute and big
 - Workspace specifics (warehouse IDs, job IDs, users, internal table names) are left out on purpose.
 - **Reproduce it yourself:** [`scripts/verify_databricks.py`](scripts/verify_databricks.py) runs six of these checks on your own workspace (duplicate keys from a MERGE, the same MERGE done right, money moved between rows, a control change, and expected row counts that don't match and do), then confirms the table it previewed against wasn't changed. It works in one scratch schema it creates and drops, prints no hosts, IDs or emails, and exits 0 when everything passes. Genie Code wrote it and ran it in the 0.1.38 enterprise round (6 of 6 and the production check, about 3 minutes); it's in the repository as it ran, apart from the notebook's `%python` line. Results from other workspaces and clouds are welcome as GitHub issues.
 
+## Deepak's re-test of 0.1.49, and the 0.1.50 pre-release check (December 17, 2026)
+
+Deepak tested the released 0.1.49 on a Databricks Premium trial on AWS (serverless notebook, Serverless Starter Warehouse) and reported three private findings and #35. Most features behaved as documented. That included the removal budget catching keys rewritten instead of deleted, "couldn't check" at 1,012 versions, per-table budgets, rollback previews and configured keys overriding an agent's. The figures in the 0.1.49 column are his. Before the 0.1.50 release the same cases were run against the merged commit a937fdc on a Databricks Premium workspace (AWS, serverless): 11 of 11 passed, and the scratch schemas were dropped at the end.
+
+| Case | 0.1.49 | 0.1.50 (commit a937fdc) |
+| --- | --- | --- |
+| `BIGINT` to `DOUBLE`, 1,000 values above 2^53 | 0 changed rows | 1,000 changed |
+| `DECIMAL(30,20)` to `DECIMAL(31,20)`, every value changed in the 19th-20th place | 10 changed | 1,000 changed |
+| `DECIMAL(12,2)` to `DECIMAL(14,4)`, same values (control) | 0 changed | 0 changed |
+| `DECIMAL(38,0)` to `DECIMAL(38,18)`, same values | 1,000 changed | 0 changed |
+| The same retype with 10 real changes | 1,000 changed | 10 changed |
+| Key column renamed (`RENAME COLUMN`), then `check-last-change` | pass | block, `key-column-removed` naming v2 RENAME COLUMN |
+| Preview after the key was renamed | `DiffError` | block, `key-column-removed` |
+| `--since` window: 60% of rows deleted at v1, restored, then 25 inserts | warn | needs_human: v1 had 400 rows |
+| `builtin:finance`: 5,000 moved from one account to another | pass | needs_human, `offsetting-change` |
+| 200 look-alike keys in a 50,000-row table, `sample_pct: 10` | 18 counted | 200 counted |
+| `near_duplicate_keys: false` on one table | not available | no look-alike warning on that table |
+
 ## Adversarial run on Databricks Premium, 0.1.48 and 0.1.49 (December 16, 2026)
 
 18 adversarial scenarios (A01-A18) were run against the released 0.1.48 on a Databricks Premium workspace on AWS (serverless notebook, Serverless Starter Warehouse). The scratch schemas were dropped at the end. The fixes were then checked again against the merged commit 3045aba before the 0.1.49 release, with 9 of 9 checks passing.

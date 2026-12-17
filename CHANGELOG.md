@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.50 (2026-12-17)
 
 From Deepak's re-test of 0.1.49 on Databricks Premium (three private reports and #35). The cases are in `tests/test_0150.py`.
 
