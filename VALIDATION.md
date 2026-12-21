@@ -34,6 +34,28 @@ Please share what you see, especially from other clouds, classic compute and big
 - Workspace specifics (warehouse IDs, job IDs, users, internal table names) are left out on purpose.
 - **Reproduce it yourself:** [`scripts/verify_databricks.py`](scripts/verify_databricks.py) runs six of these checks on your own workspace (duplicate keys from a MERGE, the same MERGE done right, money moved between rows, a control change, and expected row counts that don't match and do), then confirms the table it previewed against wasn't changed. It works in one scratch schema it creates and drops, prints no hosts, IDs or emails, and exits 0 when everything passes. Genie Code wrote it and ran it in the 0.1.38 enterprise round (6 of 6 and the production check, about 3 minutes); it's in the repository as it ran, apart from the notebook's `%python` line. Results from other workspaces and clouds are welcome as GitHub issues.
 
+## Regression run: Phani on 0.1.50 (December 19, 2026)
+
+Phani ran 0.1.50 from PyPI in a Databricks notebook (Python 3.12) on his Premium workspace, through the Python API, against a small hand-built customers table and candidates with known changes. The figures are his. **17 of 17 cases passed**, and the assessment gave `block` for the duplicate key, as intended.
+
+| Area | Result |
+| --- | --- |
+| Diff (5 base rows, 8 candidate rows) | 4 added, 1 removed, 1 changed (`amount` 2000 → 2500), 3 unchanged; `sum(amount)` 10,000 → 28,500 (+185%) |
+| Schema | `amount` int → bigint, `customer_status` added, `city` dropped |
+| Key quality | 1 duplicate key, 1 NULL key, 1 look-alike key (`C001` with a trailing space) |
+| Policy | Six rules fired: `duplicate-keys` (block), `dropped-column` and `row-loss` (needs_human), `null-keys`, `many-rows-changed` and `numeric-total-moved` (warn) |
+| Lineage | 2 downstream tables and 1 notebook; 3 column-level edges |
+| Rollback | `RESTORE TABLE ... TO VERSION AS OF 4`, generated and not run |
+| Output | JSON, and the Markdown report from `bricksentry.report.to_markdown` |
+
+What he raised:
+
+- **The report's column-impact count looked inconsistent.** It said "2 changed column(s)" while the column table above listed only `amount`. The count was right: it includes `city`, which was dropped and so has no row of value changes. 0.1.51 names each counted column and why (`amount (1 row(s) changed), city (dropped)`).
+- **The CLI under `%sh` had no credentials.** A `%sh` cell runs a separate shell that doesn't get the notebook's Databricks sign-in, so only the Python API can use it. This is how notebooks work, not a bricksentry bug; the README now says so and how to give the shell its own sign-in.
+- **A table with no key in `bricksentry.yml` can't be diffed.** Expected: the diff needs a key. Adding the table and its key fixed it.
+
+Not covered in this round: tables larger than a few rows, the CLI, the agent hook, and previews of SQL writes.
+
 ## Independent re-test: Deepak on 0.1.50 (December 17, 2026)
 
 Deepak re-ran every adversarial test from his earlier rounds against 0.1.50. He used a Databricks Premium trial on AWS (serverless notebooks, Serverless Starter Warehouse) and installed from the 0.1.50 release commit f80503d. Databricks' package mirror didn't have 0.1.50 yet, though PyPI did. He used four notebooks. Every test schema was dropped at the end and no clones were left behind. The figures are his. **All 9 findings from 0.1.49 are fixed, and no new issue was found.**
