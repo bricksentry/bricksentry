@@ -93,6 +93,8 @@ The [quickstart notebook](examples/databricks/bricksentry_quickstart.py) creates
 
 You need a SQL warehouse, `CREATE TABLE` on the schema you pick, and `SELECT` on `system.access.table_lineage` for the blast radius. A Jupyter copy is in [`bricksentry_quickstart.ipynb`](examples/databricks/bricksentry_quickstart.ipynb).
 
+**The CLI inside a notebook.** In a Databricks notebook, use the Python API (`Sentry.from_config(...)`, `bricksentry.agent_tools`, `bricksentry.report.to_markdown`). A `%sh` cell runs a separate shell that doesn't get the notebook's Databricks sign-in, so `bricksentry` commands there fail to authenticate. If you need the CLI there, give that shell its own sign-in first (`DATABRICKS_HOST` and `DATABRICKS_TOKEN`, ideally from a secret scope), or run the CLI from your own computer or a job.
+
 ## What it does
 
 Before a change reaches production, bricksentry answers three questions, in a

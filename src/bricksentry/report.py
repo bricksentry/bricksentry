@@ -102,6 +102,9 @@ def _table_section(t: TableAssessment, max_downstream: int) -> list[str]:
     if tagged or t.column_downstream:
         out += [f"<details><summary>Column impact: {len(t.changed_columns)} changed column(s), "
                 f"{len(t.column_downstream)} downstream column(s)</summary>", ""]
+        if t.changed_columns:
+            out += ["**Changed columns:** " + ", ".join(
+                f"`{c}` ({_change_kind(d, c)})" for c in t.changed_columns), ""]
         if tagged:
             out += ["**Tagged columns changed:** " + ", ".join(
                 f"`{c}` ({', '.join(f'{k}={v}' if v else k for k, v in t.column_tags[c].items())})" for c in tagged), ""]
@@ -128,6 +131,25 @@ def _esc(s: str) -> str:
 
 def _is_pii(tags: dict[str, str] | None) -> bool:
     return any("pii" in str(k).lower() or "pii" in str(v).lower() for k, v in (tags or {}).items())
+
+
+def _change_kind(d, column: str) -> str:
+    """Why a column counts as changed in the column-impact section, so the count there
+    matches what the reader can see: a dropped or retyped column has no row in the
+    value table above."""
+    if d is None or d.error:
+        return "changed"
+    if column in d.schema.removed:
+        return "dropped"
+    if column in d.schema.type_changed:
+        base, cand = d.schema.type_changed[column]
+        return f"type {base} → {cand}"
+    for c in d.columns:
+        if c.column == column:
+            if c.changed_rows:
+                return f"{c.changed_rows:,} row(s) changed"
+            return "new NULLs"
+    return "changed"
 
 
 def _hide_values(t: TableAssessment, column: str) -> bool:

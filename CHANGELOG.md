@@ -4,6 +4,11 @@
 
 - **The skill pins bricksentry.** Every install and run line in the `bricksentry-safe-write` skill and its plugin README (`%pip install`, `pip install`, `uvx --from`) now names the exact release, `bricksentry[databricks]==<version>`, so users get the version the plugin was reviewed with. A test keeps the pins in step with each release. Asked for by the Claude plugin directory review.
 
+From Phani's 0.1.50 run on Databricks Premium (see VALIDATION.md).
+
+- **The report's column impact names its columns.** "Column impact: 2 changed column(s)" counted a dropped column that has no row in the column-changes table above it, so the two looked inconsistent. The section now lists each counted column and why, for example `amount` (1 row(s) changed), `city` (dropped), or a type change. The count itself is unchanged.
+- **Docs: the CLI in a notebook `%sh` cell.** A `%sh` cell doesn't get the notebook's Databricks sign-in. The README now says to use the Python API in a notebook, or to give the shell its own sign-in.
+
 ## 0.1.50 (2026-12-17)
 
 From Deepak's re-test of 0.1.49 on Databricks Premium (three private reports and #35). The cases are in `tests/test_0150.py`.
