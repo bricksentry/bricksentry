@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **The skill pins bricksentry.** Every install and run line in the `bricksentry-safe-write` skill and its plugin README (`%pip install`, `pip install`, `uvx --from`) now names the exact release, `bricksentry[databricks]==<version>`, so users get the version the plugin was reviewed with. A test keeps the pins in step with each release. Asked for by the Claude plugin directory review.
+
 ## 0.1.50 (2026-12-17)
 
 From Deepak's re-test of 0.1.49 on Databricks Premium (three private reports and #35). The cases are in `tests/test_0150.py`.
