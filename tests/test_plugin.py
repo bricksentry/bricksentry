@@ -125,3 +125,15 @@ def test_hook_is_pinned_to_the_release():
         assert re.search(entry["matcher"], tool), tool
     for tool in ("Read", "Grep", "WebFetch", "BashOutput"):
         assert not re.search(entry["matcher"], tool), tool
+
+
+def test_skill_plugin_pins_every_install_to_the_release():
+    # The directory reviewed the skill plugin with a pinned release: every `uvx --from`,
+    # `pip install` or `%pip install` of bricksentry in it names this exact version.
+    import re
+
+    specs = []
+    for f in SKILL_PLUGIN.rglob("*.md"):
+        specs += re.findall(r'"(bricksentry\[[^\]]*\][^"]*)"', f.read_text())
+    assert specs, "no install lines found"
+    assert all(s.endswith(f"=={__version__}") for s in specs), specs

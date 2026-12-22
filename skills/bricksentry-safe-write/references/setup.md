@@ -20,7 +20,7 @@ server with this skill; its setup is in the bricksentry docs.
 Install once per session, then restart Python in the next cell:
 
 ```python
-%pip install "bricksentry[databricks]"
+%pip install "bricksentry[databricks]==0.1.50"
 dbutils.library.restartPython()
 ```
 
@@ -52,6 +52,10 @@ know them. Don't guess keys: a wrong key makes every row look changed. If the wo
 has a `bricksentry.yml`, use `Config.load("<path>")` instead.
 
 ## 3. The command line
+
+Run the release this skill was written for, pinned, with [uv](https://docs.astral.sh/uv/):
+`uvx --from "bricksentry[databricks]==0.1.50" bricksentry <command>`, or install it once with
+`pip install "bricksentry[databricks]==0.1.50"`. The commands below are shown without the prefix.
 
 ```bash
 bricksentry impact main.sales.orders
