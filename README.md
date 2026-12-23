@@ -486,7 +486,7 @@ Start from a ready-made policy instead of writing one:
 | `certified` | Certified or gold tables that dashboards and AI rely on |
 | `finance` | Revenue and money tables: totals can't move quietly, money moved between rows asks (`offsetting-change`), double counting is blocked |
 
-**Full refreshes and `agent-safe`.** `agent-safe` asks a human when more than 5% of rows change (`many-rows-changed`), so a job that rewrites the whole table stops at `needs_human` every run. That's deliberate for agents. For a refresh job, give that job its own config with `builtin:default`, or a copy of `agent-safe` (`bricksentry init --policy agent-safe`) with `many-rows-changed` (and `numeric-total-moved`, if totals move on every refresh) set to `warn`. Duplicate keys, NULL keys, dropped columns and row loss still stop it.
+**Full refreshes and `agent-safe`.** `agent-safe` asks a human when more than 5% of rows change (`many-rows-changed`), so a job that rewrites the whole table stops at `needs_human` every run. That's deliberate for agents. For a refresh job, give that job its own config with `builtin:default`, or a copy of `agent-safe` (`bricksentry init --policy agent-safe`) with `many-rows-changed` (and `numeric-total-moved`, if totals move on every refresh) set to `warn`. In that copy, duplicate keys, NULL keys, dropped columns and row loss still stop it.
 
 Use one directly with `policy: builtin:finance`, or write an editable copy with `bricksentry init --policy finance`. `bricksentry policies finance` prints it. Tags come from Unity Catalog, so tag your tables `pii` or `certified` for those templates to apply.
 
