@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **README review.** The verdict list includes `warn`; the notebook note names the real Python API (`Bricksentry`, not `Sentry.from_config`); the GitHub Action examples use `@v0.1.51`; the Claude directory listing is described; the status section credits the independent reviews of 0.1.43 to 0.1.51; the trademark note names Anthropic and corrects "Functional Software, Inc. (Sentry)".
+
 From Deepak's test of the bricksentry safe write skill on 0.1.51 (#42).
 
 - **A pre-write gate for scheduled jobs.** `examples/databricks/bricksentry_prewrite_gate.py` previews a job's write on a clone and runs it on the real table only on `pass` or `warn`, failing the task otherwise. The README links it next to the job-check template, which checks after the write.
