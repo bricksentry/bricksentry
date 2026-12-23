@@ -34,6 +34,19 @@ Please share what you see, especially from other clouds, classic compute and big
 - Workspace specifics (warehouse IDs, job IDs, users, internal table names) are left out on purpose.
 - **Reproduce it yourself:** [`scripts/verify_databricks.py`](scripts/verify_databricks.py) runs six of these checks on your own workspace (duplicate keys from a MERGE, the same MERGE done right, money moved between rows, a control change, and expected row counts that don't match and do), then confirms the table it previewed against wasn't changed. It works in one scratch schema it creates and drops, prints no hosts, IDs or emails, and exits 0 when everything passes. Genie Code wrote it and ran it in the 0.1.38 enterprise round (6 of 6 and the production check, about 3 minutes); it's in the repository as it ran, apart from the notebook's `%python` line. Results from other workspaces and clouds are welcome as GitHub issues.
 
+## The directory skill on 0.1.51: Deepak (December 22, 2026)
+
+Deepak tested the `bricksentry safe write` skill from the Claude directory with bricksentry 0.1.51 on a Databricks Premium trial on AWS (serverless notebooks and jobs, serverless SQL warehouse, `builtin:agent-safe`, a table of about 1,000 rows). Claude wrote and ran the tests in his workspace. The figures are his ([#42](https://github.com/bricksentry/bricksentry/issues/42)). **33 of 33 tests gave the expected result:** duplicates, row loss, large changes, dropped and retyped columns, NULL keys, refused statements, expired previews, rollback and `check-last-change`. Previews never changed the target and left no clones behind. As a gate in a scheduled job, bricksentry passed a 15-row batch and stopped a full refresh with `needs_human` (`many-rows-changed`), adding about 40 seconds to the run.
+
+What he raised, and what changed:
+
+- **No example of a pre-write gate for scheduled jobs.** Added: `examples/databricks/bricksentry_prewrite_gate.py`.
+- **`agent-safe` stops full refreshes.** By design; the README and the skill now say so, and how to give a refresh job its own policy.
+- **Deleting every row gives `needs_human`, not `block`.** Kept as the default; one rule (`removed_pct_gt: 99`, `then: block`) makes it a hard stop.
+- **Claude ran one MERGE without a preview.** The directory version of the skill is instructions only, and an agent can skip instructions. The full plugin from the bricksentry marketplace adds the Claude Code hook that denies an unpreviewed write; Unity Catalog permissions are the guarantee.
+
+Not covered in this round: large tables, simultaneous writes, column masks, PII tags and classic compute.
+
 ## Regression run: Phani on 0.1.50 (December 19, 2026)
 
 Phani ran 0.1.50 from PyPI in a Databricks notebook (Python 3.12) on his Premium workspace, through the Python API, against a small hand-built customers table and candidates with known changes. The figures are his. **17 of 17 cases passed**, and the assessment gave `block` for the duplicate key, as intended.

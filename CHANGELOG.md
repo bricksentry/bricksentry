@@ -5,6 +5,7 @@
 From Deepak's test of the bricksentry safe write skill on 0.1.51 (#42).
 
 - **A pre-write gate for scheduled jobs.** `examples/databricks/bricksentry_prewrite_gate.py` previews a job's write on a clone and runs it on the real table only on `pass` or `warn`, failing the task otherwise. The README links it next to the job-check template, which checks after the write.
+- **VALIDATION.md:** Deepak's test of the directory skill on 0.1.51 (33 of 33).
 - **Full refreshes under `agent-safe` are explained.** The README and the skill say that `agent-safe` stops a full refresh at `needs_human` (`many-rows-changed`) by design, and how to give a refresh job its own policy.
 
 ## 0.1.51 (2026-12-21)
