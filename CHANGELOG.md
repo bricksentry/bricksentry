@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **README pictures in the website style.** `docs/images/demo.png` and `pr-comment.png` are redrawn with the bricksentry.org fonts and colors by `scripts/render_readme_images.py` (replaces `render_demo_image.py`), with the same real numbers.
 - **README review.** The verdict list includes `warn`; the notebook note names the real Python API (`Bricksentry`, not `Sentry.from_config`); the GitHub Action examples use `@v0.1.51`; the Claude directory listing is described; the status section credits the independent reviews of 0.1.43 to 0.1.51; the trademark note names Anthropic and corrects "Functional Software, Inc. (Sentry)".
 
 From Deepak's test of the bricksentry safe write skill on 0.1.51 (#42).
