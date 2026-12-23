@@ -6,18 +6,18 @@
 
 ***See what a data change does before it ships.***
 
-A pipeline change or an AI agent's MERGE can look right, pass every test and still quietly duplicate or drop rows. bricksentry checks the data itself before the change reaches production: it compares the rows the change would produce with what's there now, shows what's downstream in Unity Catalog lineage, and gives a verdict from your own policy: **pass**, **needs a human**, or **block**.
+A pipeline change or an AI agent's MERGE can look right, pass every test and still quietly duplicate or drop rows. bricksentry checks the data itself before the change reaches production: it compares the rows the change would produce with what's there now, shows what's downstream in Unity Catalog lineage, and gives a verdict from your own policy: **pass**, **warn**, **needs a human**, or **block**.
 
 - **Real data, not a guess.** Agent previews run the statement on a disposable shallow clone; PR checks compare the tables your branch built. Rows added, removed and changed, column by column, exact to the row.
 - **Fails closed.** If something can't be verified (a failed diff, a masked column, a table rewritten mid-check), it asks a human. It never treats "couldn't check" as a pass.
 - **Agents see counts, never values,** and only for the tables you allow, including tables reached through views and SQL functions.
 - **Fits how you work:** a GitHub PR check, a Databricks job task, a CLI, Python, or an MCP server for AI agents (with token auth over the network). Rollback plans come with every verdict.
 
-*Public beta: tested in [ten adversarial rounds](VALIDATION.md) with every finding fixed and published, then on Databricks Premium at 1 billion rows and, by an outside tester, at up to 10 billion rows.*
+*Public beta: tested in [ten adversarial rounds](VALIDATION.md) with every finding fixed and published, then on Databricks Premium at 1 billion rows and, by outside testers, at up to 10 billion rows and in independent adversarial reviews of releases 0.1.43 to 0.1.51.*
 
 **[Try it in 30 seconds](#1-try-it-in-30-seconds-on-your-laptop)** · **[Check every change on Databricks](#2-check-every-change-to-your-tables-on-databricks)** · **[Docs: bricksentry.org](https://bricksentry.org)** · **[Validated live: what we tested and found](VALIDATION.md)** · **[LinkedIn](https://www.linkedin.com/company/bricksentry-org/)**
 
-Built by Brahmareddy, Databricks Champion. Open source under Apache-2.0.
+Built by Brahma Reddy, Databricks Champion. Open source under Apache-2.0.
 
 *Why the name?* Bricks plus entry. Your tables and pipelines are the bricks of the lakehouse, and every change to them is an entry. bricksentry checks each entry, reports what it does, and stands guard before it lands.
 
@@ -97,7 +97,7 @@ The [quickstart notebook](examples/databricks/bricksentry_quickstart.py) creates
 
 You need a SQL warehouse, `CREATE TABLE` on the schema you pick, and `SELECT` on `system.access.table_lineage` for the blast radius. A Jupyter copy is in [`bricksentry_quickstart.ipynb`](examples/databricks/bricksentry_quickstart.ipynb).
 
-**The CLI inside a notebook.** In a Databricks notebook, use the Python API (`Sentry.from_config(...)`, `bricksentry.agent_tools`, `bricksentry.report.to_markdown`). A `%sh` cell runs a separate shell that doesn't get the notebook's Databricks sign-in, so `bricksentry` commands there fail to authenticate. If you need the CLI there, give that shell its own sign-in first (`DATABRICKS_HOST` and `DATABRICKS_TOKEN`, ideally from a secret scope), or run the CLI from your own computer or a job.
+**The CLI inside a notebook.** In a Databricks notebook, use the Python API (`Bricksentry(Config.from_dict({...}))` or `Bricksentry()` with a `bricksentry.yml`, `bricksentry.agent_tools`, `bricksentry.report.to_markdown`). A `%sh` cell runs a separate shell that doesn't get the notebook's Databricks sign-in, so `bricksentry` commands there fail to authenticate. If you need the CLI there, give that shell its own sign-in first (`DATABRICKS_HOST` and `DATABRICKS_TOKEN`, ideally from a secret scope), or run the CLI from your own computer or a job.
 
 ## What it does
 
@@ -233,6 +233,8 @@ An agent loads a skill when your request matches its description, so it isn't a 
 
 The agent also needs a way to run the checks: the MCP server above, or, in a Databricks notebook, the Python functions in `bricksentry.agent_tools` ([setup](skills/bricksentry-safe-write/references/setup.md)).
 
+**From the Claude directory.** The same skill is listed in Anthropic's Claude directory as **bricksentry safe write**, for Claude Code, Cowork and the Claude apps ([plugin](plugins/bricksentry-skill)). It is the skill alone: every install line in it is pinned to the release it was reviewed with, and it has no MCP server or hook. An agent can still skip a skill, so to make the check mandatory in Claude Code, install the full plugin below instead, which adds the hook.
+
 ### Make the check mandatory in Claude Code (hook)
 
 A skill and an instruction are still the agent's choice. The plugin also installs a Claude Code **PreToolUse hook** (`bricksentry hook pre-tool-use`) that runs before every Bash, file-edit and MCP tool call. When the call runs SQL against Databricks and the SQL writes to an existing table, the hook looks for a `preview_write` of that exact statement in the last 30 minutes, run on the same Databricks workspace (a preview from another workspace is denied; one run as another user makes it ask): `pass` or `warn` lets it run if the table and every table the statement reads (MERGE sources, joins, subqueries, and tables inside views and SQL functions) are unchanged since the preview (maintenance such as `OPTIMIZE`, auto-compaction or `VACUUM` doesn't count as a change), `needs_human` makes Claude Code ask you, `block` or no preview denies it, and anything it can't read is sent to you. It never approves anything by itself, and it doesn't let the agent edit `bricksentry.yml` or the preview ledger. Version checks narrow the gap between the preview and the write; they don't make the two one transaction, so a table can still change in the moment between the hook's check and the write. Details and settings are in the [plugin README](plugins/bricksentry/README.md#make-the-check-mandatory).
@@ -294,10 +296,11 @@ Check out with `fetch-depth: 0` and give the job `pull-requests: write` permissi
 Or use the bundled GitHub Action, which also writes the report to the job summary:
 
 ```yaml
-- uses: bricksentry/bricksentry@v0.1.20
+- uses: bricksentry/bricksentry@v0.1.51
   with:
     config: bricksentry.yml
     fail-on: needs_human
+    version: "==0.1.51"    # optional: pin the package too (empty installs the latest)
 ```
 
 A complete workflow you can copy to `.github/workflows/bricksentry.yml`:
@@ -319,7 +322,7 @@ jobs:
           fetch-depth: 0
       # Build this PR's version of your pipeline into a per-PR schema first,
       # for example: databricks bundle deploy -t ci && databricks bundle run -t ci
-      - uses: bricksentry/bricksentry@v0.1.20
+      - uses: bricksentry/bricksentry@v0.1.51
         with:
           config: bricksentry.yml
           fail-on: needs_human
@@ -543,7 +546,7 @@ Don't point `BRICKSENTRY_LEDGER` or `assessment_store` at a Unity Catalog volume
 
 ## Project status: public beta
 
-bricksentry is in **public beta** (0.1.x). The author first tested it hard on Databricks Free Edition: ten adversarial rounds, then edge-case, scale (up to a billion rows) and platform rounds, and end-to-end runs with AI agents in Genie Code, Claude Code and Codex, with every serious finding fixed and re-verified ([VALIDATION.md](VALIDATION.md)). It has since been run on Databricks Premium on AWS: 1 billion rows, seven enterprise scenarios, the agent hook and the MCP server. Data engineers outside the project are now trying it on their own workspaces, including a PySpark notebook pipeline on classic compute on AWS, and an outside tester on Premium ran the tester kit (all checks passed) previewed changes to a 2-billion-row banking table and a 4.87-billion-row claims table, ran ten diff cases including sampled checks of a 3-billion-row table, and checked a 10-billion-row table, where one full comparison ran on every row ([VALIDATION.md](VALIDATION.md)). It has not yet run for weeks on another team's production pipelines, and there is no full validation report yet from classic compute, Azure or GCP. That's what the beta is for.
+bricksentry is in **public beta** (0.1.x). The author first tested it hard on Databricks Free Edition: ten adversarial rounds, then edge-case, scale (up to a billion rows) and platform rounds, and end-to-end runs with AI agents in Genie Code, Claude Code and Codex, with every serious finding fixed and re-verified ([VALIDATION.md](VALIDATION.md)). It has since been run on Databricks Premium on AWS: 1 billion rows, seven enterprise scenarios, the agent hook and the MCP server. Data engineers outside the project are now trying it on their own workspaces, including a PySpark notebook pipeline on classic compute on AWS, and an outside tester on Premium ran the tester kit (all checks passed), previewed changes to a 2-billion-row banking table and a 4.87-billion-row claims table, ran ten diff cases including sampled checks of a 3-billion-row table, and checked a 10-billion-row table, where one full comparison ran on every row. An independent reviewer has published adversarial reviews of releases from 0.1.43 to 0.1.51 on his own Premium trial workspace, with each finding fixed and re-tested or documented as a design choice ([VALIDATION.md](VALIDATION.md)). It has not yet run for weeks on another team's production pipelines, and there is no full validation report yet from classic compute, Azure or GCP. That's what the beta is for.
 
 **What you can rely on in the beta:**
 
@@ -576,7 +579,7 @@ bricksentry is in **public beta** (0.1.x). The author first tested it hard on Da
 - **Tables with column masks or row filters can't be checked.** Databricks refuses shallow clones and time travel on them, so `preview_write` and `check-last-change` stop with a message saying so. bricksentry won't copy governed data into the sandbox to get around it. Check the change on the table that feeds it, or on a dev copy without the mask or filter.
 - **Keys are required.** Tables without a stable key can't be diffed row by row yet (an aggregate-profile mode is planned).
 - **Changed-table detection uses path globs** from config. It doesn't parse Asset Bundles yet.
-- **Validated on Databricks** (serverless, November 2026): a 2-million-row table with 0.1.4 (lineage, rollback plans, previews on shallow clones, every verdict level, the sampling guard catching a single changed row), then live runs of every release up to 0.1.28 on a Free Edition workspace with an HR pipeline: pull-request gating with comment updates, the bundle demo job, `check-last-change` and the newer-changes warning in the CLI, report, JSON and Slack, the refused-statement guards, outbound-URL checks, matching of 2,000 NULL keys, exact totals over a million decimal rows, the audit trail, an AI agent attempting six risky changes on the live pipeline, the job task blocking a bad MERGE inside a real Databricks job, and worst-case rounds (50,000 NULL keys, near-max decimals, exotic types, 200-column tables) whose five findings were fixed in 0.1.26, a round of leak, data-shape and race tests whose four findings were fixed in 0.1.27, and a round on MERGE, allowlist bypasses, metadata injection, remote access and governance features whose findings were fixed in 0.1.28. Every run, with its numbers and the bugs it found, is in [VALIDATION.md](VALIDATION.md). The automated tests use DuckDB and a mocked SDK, so please run the [validation notebook](examples/databricks/bricksentry_validation.py) on your workspace and [share a validation report](https://github.com/bricksentry/bricksentry/issues/new?template=validation_report.yml), whether it passes or not.
+- **Live validation is per release, not continuous.** Releases are run live on Databricks before or after they ship (Free Edition until 0.1.28, then Premium on AWS, serverless), many of them by outside testers; [VALIDATION.md](VALIDATION.md) has each run, its numbers and the bugs it found. The automated tests use DuckDB and a mocked SDK, so please run the [validation notebook](examples/databricks/bricksentry_validation.py) on your workspace and [share a validation report](https://github.com/bricksentry/bricksentry/issues/new?template=validation_report.yml), whether it passes or not.
 
 ## Roadmap
 
@@ -590,8 +593,8 @@ Bug reports from real pipelines help the most. See [CONTRIBUTING.md](CONTRIBUTIN
 
 ## License
 
-Apache-2.0. Created and maintained by Brahma - Databricks Champion.
+Apache-2.0. Created and maintained by Brahma Reddy, Databricks Champion.
 
 ## Trademarks
 
-bricksentry is an independent open-source project. It is not affiliated with, endorsed by, or sponsored by Databricks, Inc. or Functional Software, Inc. (Bricksentry). Databricks, Unity Catalog and Lakeflow are trademarks of Databricks, Inc. Delta Lake is a trademark of the Linux Foundation, and Apache Spark and PySpark are trademarks of the Apache Software Foundation. All other names are the trademarks of their respective owners and are used here only to describe compatibility. Thank you.
+bricksentry is an independent open-source project. It is not affiliated with, endorsed by, or sponsored by Databricks, Inc., Anthropic PBC, or Functional Software, Inc. (Sentry). Databricks, Unity Catalog and Lakeflow are trademarks of Databricks, Inc. Claude and Claude Code are trademarks of Anthropic PBC. Delta Lake is a trademark of the Linux Foundation, and Apache Spark and PySpark are trademarks of the Apache Software Foundation. All other names are the trademarks of their respective owners and are used here only to describe compatibility. Thank you.
