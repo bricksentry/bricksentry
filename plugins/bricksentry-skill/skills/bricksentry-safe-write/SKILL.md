@@ -55,6 +55,9 @@ names and arguments.
    - `needs_human`: do not apply it. Show the user the report and the reviewers listed in the
      result's `notify` field (it's a field, not a tool), and wait for a person to approve.
    - `block`: do not apply it. Fix the causes in `rule_hits`, then preview again.
+   - A full refresh (rewriting the whole table) gets `needs_human` under `builtin:agent-safe`
+     by design, from `many-rows-changed`. Tell the user. A job that refreshes on purpose should
+     use its own policy (for example `builtin:default`); that is the user's choice, not yours.
 5. **Apply** only after `pass` or `warn`, the same statement you previewed, unchanged. If you
    change the statement, preview it again. If you have no way to run SQL on the workspace, give
    the user that exact statement to run.
