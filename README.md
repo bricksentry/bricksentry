@@ -77,6 +77,10 @@ bricksentry check-last-change main.sales.orders --since 2026-11-11T09:00:00Z --f
 
 Keys come from `bricksentry.yml`, `--key`, or the table's `PRIMARY KEY` constraint. OPTIMIZE and VACUUM commits are skipped because they don't change data. With `--since`, the first and last versions are compared as one change, and every version in between (up to 20) is also checked for duplicate and NULL keys, row count and the totals of measure columns. If one was worse than both ends of the window (more duplicate or NULL keys than before the run, more than 1% fewer rows than either end, or a total more than 5% outside the range of the two ends), the check asks a human (rule `intermediate-versions`), even when the final table is clean. If data changes landed after the version you check, the output warns you right above the `RESTORE`, because restoring would undo them too. Acting on an alert later? Run `check-last-change --version N` again first: it lists anything written since.
 
+### Gate a scheduled write before it runs
+
+`check-last-change` looks at a write after it lands. To stop a scheduled write *before* it touches the table, make the [pre-write gate notebook](examples/databricks/bricksentry_prewrite_gate.py) the job's write task: it previews the statement on a shallow clone, runs it on the real table only on `pass` or `warn` (and only if the table hasn't changed since the preview), and fails the task on `needs_human` or `block`, so the tasks after it don't run. It adds about the time of one diff to the run.
+
 ### Every feature on an HR pipeline
 
 > **HR walkthrough notebook:** Workspace → Import → URL →
@@ -481,6 +485,8 @@ Start from a ready-made policy instead of writing one:
 | `pii` | Tables with personal data: any change to a `pii`-tagged table, or one feeding it, needs a human |
 | `certified` | Certified or gold tables that dashboards and AI rely on |
 | `finance` | Revenue and money tables: totals can't move quietly, money moved between rows asks (`offsetting-change`), double counting is blocked |
+
+**Full refreshes and `agent-safe`.** `agent-safe` asks a human when more than 5% of rows change (`many-rows-changed`), so a job that rewrites the whole table stops at `needs_human` every run. That's deliberate for agents. For a refresh job, give that job its own config with `builtin:default`, or a copy of `agent-safe` (`bricksentry init --policy agent-safe`) with `many-rows-changed` (and `numeric-total-moved`, if totals move on every refresh) set to `warn`. Duplicate keys, NULL keys, dropped columns and row loss still stop it.
 
 Use one directly with `policy: builtin:finance`, or write an editable copy with `bricksentry init --policy finance`. `bricksentry policies finance` prints it. Tags come from Unity Catalog, so tag your tables `pii` or `certified` for those templates to apply.
 

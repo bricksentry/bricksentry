@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+From Deepak's test of the bricksentry safe write skill on 0.1.51 (#42).
+
+- **A pre-write gate for scheduled jobs.** `examples/databricks/bricksentry_prewrite_gate.py` previews a job's write on a clone and runs it on the real table only on `pass` or `warn`, failing the task otherwise. The README links it next to the job-check template, which checks after the write.
+- **Full refreshes under `agent-safe` are explained.** The README and the skill say that `agent-safe` stops a full refresh at `needs_human` (`many-rows-changed`) by design, and how to give a refresh job its own policy.
+
 ## 0.1.51 (2026-12-21)
 
 - **The skill pins bricksentry.** Every install and run line in the `bricksentry-safe-write` skill and its plugin README (`%pip install`, `pip install`, `uvx --from`) now names the exact release, `bricksentry[databricks]==<version>`, so users get the version the plugin was reviewed with. A test keeps the pins in step with each release. Asked for by the Claude plugin directory review.
