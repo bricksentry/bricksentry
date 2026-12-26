@@ -16,6 +16,13 @@
 # MAGIC `builtin:default`, or a copy of `agent-safe` with `many-rows-changed` (and, if totals
 # MAGIC move on every refresh, `numeric-total-moved`) set to `warn`.
 # MAGIC The `policy` widget below sets it for this job only.
+# MAGIC
+# MAGIC **A verdict is not a lock.** Another job can write to the table between the check and
+# MAGIC the write. The gate refuses if the table changed before it runs the write, but not in the
+# MAGIC last moment. So: write with `MERGE` (a second `MERGE` at the same time fails with a Delta
+# MAGIC write conflict; two `INSERT`s both land), let one job write to each table, rerun the whole
+# MAGIC job after a write conflict so it gets a new preview, and keep a check after the write
+# MAGIC (`check-last-change` or the job-check template).
 
 # COMMAND ----------
 

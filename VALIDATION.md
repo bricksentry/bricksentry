@@ -34,6 +34,35 @@ Please share what you see, especially from other clouds, classic compute and big
 - Workspace specifics (warehouse IDs, job IDs, users, internal table names) are left out on purpose.
 - **Reproduce it yourself:** [`scripts/verify_databricks.py`](scripts/verify_databricks.py) runs six of these checks on your own workspace (duplicate keys from a MERGE, the same MERGE done right, money moved between rows, a control change, and expected row counts that don't match and do), then confirms the table it previewed against wasn't changed. It works in one scratch schema it creates and drops, prints no hosts, IDs or emails, and exits 0 when everything passes. Genie Code wrote it and ran it in the 0.1.38 enterprise round (6 of 6 and the production check, about 3 minutes); it's in the repository as it ran, apart from the notebook's `%python` line. Results from other workspaces and clouds are welcome as GitHub issues.
 
+## A pipeline gate, 5 million rows and two writers: Deepak on 0.1.51 (December 23–25, 2026)
+
+Deepak extended his run of the safe write skill (below) over three days on his Databricks Premium trial on AWS (serverless, `builtin:agent-safe`, made-up order data). The figures are his. He scored it 8 out of 10: ready as a pre-write gate in dev and test, not yet the only protection on a critical production table.
+
+- **Core suite:** 33 of 33 as expected, on two separate days.
+- **A five-step pipeline** (stage, PySpark audit, bricksentry preview, publish, verify): three 15-row batches passed and were written; two full refreshes got `needs_human` and left the target unchanged; a bad batch (3 missing keys, 20 duplicates) was stopped by the PySpark audit before bricksentry ran. The gate took 39 s, 53 s and 1 min 29 s (the slowest while the warehouse started).
+- **5 million rows:** 50,000 updates and 5,000 inserts `pass` with exact counts (34 s); one changed row and one missing row found exactly (28 s, 24 s); one duplicate `block` (24 s); a 1% delete and a full refresh `needs_human` (24 s, 28 s). The real write matched its preview exactly, and the rollback restored the table in 8 seconds.
+- **Two jobs writing at once:** two jobs added the same 1,000 orders, three rounds, all 8 checks passed. bricksentry approved both jobs each time, because each verdict was right when it was given; Delta Lake rejected the second MERGE with a write conflict, and a rerun succeeded. With two plain `INSERT`s of the same order, both were approved, both ran and one duplicate landed; bricksentry's check after the write caught it, and its rollback removed it.
+
+What it shows: **a verdict is not a lock.** Another writer can change the table between the approval and the write. The job gate notebook and the README now say how to run it: use `MERGE`, one writer per table, rerun the whole job after a write conflict, and keep a check after the write.
+
+Not tested in this round: PII tags, classic compute, Azure, GCP and long-term use on a production pipeline. A `%pip install` typed with quote marks into a job's library settings broke two early attempts; that is a Databricks setup issue, and those attempts aren't counted.
+
+## Preview freshness and dependency tracking: Phani on 0.1.50, cases 18–40 (December 24, 2026)
+
+Phani continued his 0.1.50 run (cases 1–17 below) in a Databricks notebook through the Python API, on small test tables in his Premium workspace. The figures are his. **23 of 23 cases gave the expected result**, 40 of 40 across both rounds.
+
+| Area | Cases | Result |
+| --- | --- | --- |
+| Saved assessments and diffs | 18–20 | A history check blocked a duplicate key with a `RESTORE` to version 0; the saved assessment and its diff read back by id (5 → 6 rows, 1 added, 1 duplicate key) |
+| Preview on a clone | 21 | One row changed by +100 on the clone: `warn` (`many-rows-changed` at 20% of a 5-row table) |
+| Freshness | 22–25, 39 | Defaults: 30 minutes, version check on, sources checked. A new row in the target made the preview stale (version 2 → 3); `OPTIMIZE` didn't. A preview 31 minutes old expired (a ledger entry with an earlier timestamp, not a real 31-minute wait) |
+| Sources of a MERGE | 26–28 | A changed source made the preview stale; `OPTIMIZE` on the source didn't; a source recreated with `CREATE OR REPLACE` (new table id) was detected |
+| Views and SQL functions | 29–33 | A changed view definition, a change under two nested views, and changed SQL function bodies (nested two deep) were all detected through their fingerprints |
+| Fails closed | 34–38 | Malformed SQL, a path-based table, a table function, six nested functions, and more than 50 sources were each marked "can't be checked" with the reason (the 51-source case was parsed only, not run) |
+| Expected rows | 40 | `expect={"changed": 5}` with 1 actual change: `unexpected-row-count`, `needs_human`, `safe_to_ship` false |
+
+Not covered in this round: concurrency, permissions, large tables, and runtimes other than serverless.
+
 ## The directory skill on 0.1.51: Deepak (December 22, 2026)
 
 Deepak tested the `bricksentry safe write` skill from the Claude directory with bricksentry 0.1.51 on a Databricks Premium trial on AWS (serverless notebooks and jobs, serverless SQL warehouse, `builtin:agent-safe`, a table of about 1,000 rows). Claude wrote and ran the tests in his workspace. The figures are his ([#42](https://github.com/bricksentry/bricksentry/issues/42)). **33 of 33 tests gave the expected result:** duplicates, row loss, large changes, dropped and retyped columns, NULL keys, refused statements, expired previews, rollback and `check-last-change`. Previews never changed the target and left no clones behind. As a gate in a scheduled job, bricksentry passed a 15-row batch and stopped a full refresh with `needs_human` (`many-rows-changed`), adding about 40 seconds to the run.
