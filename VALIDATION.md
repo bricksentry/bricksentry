@@ -34,6 +34,14 @@ Please share what you see, especially from other clouds, classic compute and big
 - Workspace specifics (warehouse IDs, job IDs, users, internal table names) are left out on purpose.
 - **Reproduce it yourself:** [`scripts/verify_databricks.py`](scripts/verify_databricks.py) runs six of these checks on your own workspace (duplicate keys from a MERGE, the same MERGE done right, money moved between rows, a control change, and expected row counts that don't match and do), then confirms the table it previewed against wasn't changed. It works in one scratch schema it creates and drops, prints no hosts, IDs or emails, and exits 0 when everything passes. Genie Code wrote it and ran it in the 0.1.38 enterprise round (6 of 6 and the production check, about 3 minutes); it's in the repository as it ran, apart from the notebook's `%python` line. Results from other workspaces and clouds are welcome as GitHub issues.
 
+## Regression run: Fernando on 0.1.51 (December 26, 2026)
+
+Fernando, a new independent tester, ran the 40-case Python API suite from Phani's 0.1.50 rounds (below) on 0.1.51 in a Databricks notebook. The figures are his. **41 of 41 checks passed**, with none failed or skipped (case 17 was split into JSON output and the Markdown report).
+
+The suite covers duplicate, NULL and near-duplicate keys, schema changes, changed, added and removed rows, moved totals and policy verdicts, saved assessments, lineage, rollback plans (generated and read, not run), previews on a clone with freshness and expected row counts, view and SQL function dependencies, and the fail-closed limits (malformed SQL, path-based tables, table functions, nesting depth, more than 50 sources).
+
+One case first stopped because the test passed no key columns. That is by design: `check_change` refuses to guess keys and says to set `tables.<name>.keys`, pass `--key`, or declare a primary key in Unity Catalog. It passed when rerun with the key.
+
 ## A pipeline gate, 5 million rows and two writers: Deepak on 0.1.51 (December 23–25, 2026)
 
 Deepak extended his run of the safe write skill (below) over three days on his Databricks Premium trial on AWS (serverless, `builtin:agent-safe`, made-up order data). The figures are his. He scored it 8 out of 10: ready as a pre-write gate in dev and test, not yet the only protection on a critical production table.
