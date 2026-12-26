@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The job gate says a verdict is not a lock.** From Deepak's two-writer test on 0.1.51: the pre-write gate notebook and the README explain how to run it safely next to other writers (`MERGE`, one writer per table, rerun after a conflict, a check after the write). VALIDATION.md has that run (5 million rows, two writers) and Phani's 0.1.50 cases 18–40.
 - **README pictures in the website style.** `docs/images/demo.png` and `pr-comment.png` are redrawn with the bricksentry.org fonts and colors by `scripts/render_readme_images.py` (replaces `render_demo_image.py`), with the same real numbers.
 - **README review.** The verdict list includes `warn`; the notebook note names the real Python API (`Bricksentry`, not `Sentry.from_config`); the GitHub Action examples use `@v0.1.51`; the Claude directory listing is described; the status section credits the independent reviews of 0.1.43 to 0.1.51; the trademark note names Anthropic and corrects "Functional Software, Inc. (Sentry)".
 

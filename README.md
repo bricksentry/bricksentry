@@ -81,6 +81,8 @@ Keys come from `bricksentry.yml`, `--key`, or the table's `PRIMARY KEY` constrai
 
 `check-last-change` looks at a write after it lands. To stop a scheduled write *before* it touches the table, make the [pre-write gate notebook](examples/databricks/bricksentry_prewrite_gate.py) the job's write task: it previews the statement on a shallow clone, runs it on the real table only on `pass` or `warn` (and only if the table hasn't changed since the preview), and fails the task on `needs_human` or `block`, so the tasks after it don't run. It adds about the time of one diff to the run.
 
+A verdict is not a lock: another job can write between the check and the write. Write with `MERGE` (Delta rejects a second concurrent `MERGE` with a write conflict, but two `INSERT`s both land), let one job write to each table, rerun the whole job after a conflict so it gets a new preview, and keep `check-last-change` after the write.
+
 ### Every feature on an HR pipeline
 
 > **HR walkthrough notebook:** Workspace → Import → URL →
