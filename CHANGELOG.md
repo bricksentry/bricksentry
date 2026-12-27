@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- COMPATIBILITY.md (draft): what stays stable in 1.x (verdicts, CLI flags and exit codes, config keys, rule names, Python API, agent tools, JSON fields, Action inputs) and what may change. Takes effect at 1.0.
+- COMPATIBILITY.md (draft): what stays stable in 1.x (verdicts, CLI flags and exit codes, config keys, rule names, Python API, agent tools, JSON fields, Action inputs) and what may change. Takes effect at 1.0. It notes that `pii-table` and `pii-table-changed` fire on the same condition.
 - VALIDATION.md: Fernando's regression run of the 40-case suite on 0.1.51 (41/41).
 - **The job gate says a verdict is not a lock.** From Deepak's two-writer test on 0.1.51: the pre-write gate notebook and the README explain how to run it safely next to other writers (`MERGE`, one writer per table, rerun after a conflict, a check after the write). VALIDATION.md has that run (5 million rows, two writers) and Phani's 0.1.50 cases 18–40.
 - **README pictures in the website style.** `docs/images/demo.png` and `pr-comment.png` are redrawn with the bricksentry.org fonts and colors by `scripts/render_readme_images.py` (replaces `render_demo_image.py`), with the same real numbers.
