@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Omnigent policy (experimental).** `bricksentry.integrations.omnigent.safe_writes` applies the Claude Code hook's check to agents run by [Omnigent](https://github.com/omnigent-ai/omnigent): a SQL write with no preview or a blocked one is denied, `needs_human` asks, errors ask. Maps Omnigent's shell and file tools (`sys_os_shell`, `sys_os_write`, `sys_os_edit`) and both MCP name forms. `POLICY_REGISTRY` lets an Omnigent server list it. No new dependency. Setup in [docs/omnigent.md](docs/omnigent.md).
+
 From an outside tester's long pipeline run on 0.1.51. The cases are in `tests/test_0153.py`.
 
 - **History (SCD type 2) tables.** `history: true` under a table in `tables:` lets a column of the key repeat (the business key, such as `customer_id` in `[customer_id, valid_from]`), so the first update of a new history table is no longer blocked by `key-column-duplicates`. The whole key is still checked for duplicates.
