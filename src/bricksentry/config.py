@@ -44,7 +44,7 @@ TOP_LEVEL_KEYS = {
     "assessment_store", "max_samples", "lineage", "tables", "policy", "notify", "agent_tables", "float_tolerance",
     "hook", "expect_mismatch", "removal_budget",
 }
-TABLE_KEYS = {"keys", "key", "segment_by", "paths", "candidate", "measures", "removal_budget", "near_duplicate_keys"}
+TABLE_KEYS = {"keys", "key", "segment_by", "paths", "candidate", "measures", "removal_budget", "near_duplicate_keys", "history"}
 HOOK_KEYS = {"enabled", "max_age_minutes", "check_version", "check_identity", "sql_tools"}
 NOTIFY_KEYS = {"on", "slack_webhook", "teams_webhook", "mentions", "run_url"}
 LINEAGE_KEYS = {
@@ -204,6 +204,9 @@ class TableSpec:
     removal_budget: dict[str, Any] | bool | None = None
     # false: don't flag look-alike keys for this table (IDs where case or spacing is meaningful)
     near_duplicate_keys: bool = True
+    # true: a history (SCD type 2) table, where a column of the key (the business key) repeats by
+    # design; the whole key must still be unique
+    history: bool = False
 
 
 @dataclass
@@ -249,6 +252,7 @@ class Config:
                 measures=_measures(spec.get("measures")),
                 removal_budget=_table_budget(name, spec, data.get("removal_budget")),
                 near_duplicate_keys=_flag(f"tables.{name}.near_duplicate_keys", spec.get("near_duplicate_keys", True)),
+                history=_flag(f"tables.{name}.history", spec.get("history", False)),
             )
         policy = data.get("policy")
         if isinstance(policy, str):

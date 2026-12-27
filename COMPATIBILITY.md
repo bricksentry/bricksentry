@@ -53,7 +53,7 @@ Every key below keeps its name and meaning. A file that loads in 1.0 loads in ev
   `assessment_store`, `max_samples`, `lineage`, `tables`, `policy`, `notify`, `agent_tables`,
   `float_tolerance`, `hook`, `expect_mismatch`, `removal_budget`
 - **Under `tables:`:** `keys`, `key`, `segment_by`, `paths`, `candidate`, `measures`,
-  `removal_budget`, `near_duplicate_keys`
+  `removal_budget`, `near_duplicate_keys`, `history`
 - **`removal_budget`:** `window_hours`, `max_pct`, `verdict`
 - **`notify`:** `on`, `slack_webhook`, `teams_webhook`, `mentions`, `run_url`
 - **`hook`:** `enabled`, `max_age_minutes`, `check_version`, `check_identity`, `sql_tools`
@@ -83,7 +83,7 @@ New keys may be added in minor releases. An unknown key keeps producing a warnin
   `dashboard-downstream`, `diff-failed`, `dropped-column`, `duplicate-keys`,
   `intermediate-versions`, `intermediate-versions-unchecked`, `key-column-duplicates`,
   `key-column-removed`, `lineage-unavailable`, `many-rows-changed`, `near-duplicate-keys`,
-  `new-nulls`, `null-keys`, `numeric-total-moved`, `offsetting-change`, `pii-column-changed`,
+  `new-nulls`, `null-keys`, `nulls-appeared`, `numeric-total-moved`, `offsetting-change`, `pii-column-changed`,
   `pii-column-feed`, `pii-downstream`, `pii-new-column`, `pii-table`, `pii-table-changed`,
   `removal-budget`, `row-count-drop`, `row-filter`, `row-loss`, `tags-unavailable`, `test-alert`, `type-change`,
   `unexpected-row-count`, `wide-blast-radius`.

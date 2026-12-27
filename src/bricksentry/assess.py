@@ -67,6 +67,11 @@ class Bricksentry:
         if not spec.near_duplicate_keys and d.near_duplicate_keys:
             d.near_duplicate_keys, d.near_duplicate_examples = 0, []
             d.notes.append(f"Look-alike keys aren't flagged for {d.table} (near_duplicate_keys: false).")
+        if spec.history and d.key_column_duplicates:
+            cols = ", ".join(sorted(d.key_column_duplicates))
+            d.key_column_duplicates = {}
+            d.notes.append(f"{d.table} is a history table (history: true): {cols} may repeat; the whole key "
+                           f"({', '.join(d.keys)}) is still checked for duplicates.")
         self._diffs[d.table] = d
         return d
 
