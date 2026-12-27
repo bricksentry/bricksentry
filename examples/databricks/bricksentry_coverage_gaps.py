@@ -115,11 +115,12 @@ ctx = dbutils.notebook.entry_point.getDbutils().notebook().getContext()
 host = ctx.apiUrl().get() if ctx.apiUrl().isDefined() else "?"
 cloud = ("Azure" if "azuredatabricks.net" in host else "GCP" if "gcp.databricks.com" in host
          else "AWS" if "cloud.databricks.com" in host else "unknown")
-cluster_id = spark.conf.get("spark.databricks.clusterUsageTags.clusterId", None)
-cluster_kind = spark.conf.get("spark.databricks.clusterUsageTags.clusterType", None) or ("classic" if cluster_id else "serverless")
+import os
+serverless = os.environ.get("IS_SERVERLESS", "").lower() == "true" or "client" in os.environ.get("DATABRICKS_RUNTIME_VERSION", "")
+cluster_kind = "serverless" if serverless else "classic cluster"
 w = sentry.backend.client.warehouses.get(WH)
 wh_kind = f"{w.warehouse_type.value if w.warehouse_type else '?'}{' serverless' if w.enable_serverless_compute else ' (not serverless)'}"
-dbr = spark.conf.get("spark.databricks.clusterUsageTags.sparkVersion", "serverless")
+dbr = os.environ.get("DATABRICKS_RUNTIME_VERSION", "?")
 ENV = {"cloud": cloud, "notebook compute": f"{cluster_kind} {dbr}", "SQL warehouse": wh_kind,
        "bricksentry": bricksentry.__version__}
 for k, v in ENV.items():
@@ -162,7 +163,9 @@ def c1():
 run("C1 safe MERGE (10 updates, 5 new)", "pass or warn", c1)
 
 def c2():
-    raw, v, rules = preview(sentry, f"INSERT INTO {{{{target}}}} SELECT * FROM {T} WHERE order_id <= 3")
+    # Rows 1-3 already exist in the target. (A statement that reads the target itself, such as
+    # INSERT INTO t SELECT * FROM t, is refused by the preview guard instead.)
+    raw, v, rules = preview(sentry, f"INSERT INTO {{{{target}}}} SELECT * FROM {STAGE} WHERE order_id <= 3")
     record("C2 insert 3 duplicate keys", "block (duplicate-keys)", f"{v} {rules}", v == "block" and "duplicate-keys" in rules)
 run("C2 insert 3 duplicate keys", "block", c2)
 
