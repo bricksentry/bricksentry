@@ -116,9 +116,12 @@ print(f"bricksentry {bricksentry.__version__}; scratch {SCRATCH}; sandbox {SANDB
 
 ctx = dbutils.notebook.entry_point.getDbutils().notebook().getContext()
 host = ctx.apiUrl().get() if ctx.apiUrl().isDefined() else "?"
-cloud = ("Azure" if "azuredatabricks.net" in host else "GCP" if "gcp.databricks.com" in host
-         else "AWS" if "cloud.databricks.com" in host else "unknown")
 import os
+from urllib.parse import urlparse
+
+hostname = (urlparse(host).hostname or "").lower()
+cloud = ("Azure" if hostname.endswith(".azuredatabricks.net") else "GCP" if hostname.endswith(".gcp.databricks.com")
+         else "AWS" if hostname.endswith(".cloud.databricks.com") else "unknown")
 
 serverless = os.environ.get("IS_SERVERLESS", "").lower() == "true" or "client" in os.environ.get("DATABRICKS_RUNTIME_VERSION", "")
 cluster_kind = "serverless" if serverless else "classic cluster"
