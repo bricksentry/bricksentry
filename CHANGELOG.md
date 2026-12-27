@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Stricter preview freshness and fail-closed lookups.** A preview now compares the write with the exact table version it cloned and records the target's table id and tags; an approval no longer holds when the target was recreated or newly tagged, when the preview isn't in the ledger, or when a history or tag lookup failed (new rule `tags-unavailable`, `needs_human`). From an outside tester's report on 0.1.51; cases in `tests/test_0152.py`.
 - New notebook `examples/databricks/bricksentry_coverage_gaps.py` (cloud and compute, Unity Catalog PII tags, a second identity). VALIDATION.md: its first runs, 10/10 on AWS and on Google Cloud.
 - COMPATIBILITY.md (draft): what stays stable in 1.x (verdicts, CLI flags and exit codes, config keys, rule names, Python API, agent tools, JSON fields, Action inputs) and what may change. Takes effect at 1.0. It notes that `pii-table` and `pii-table-changed` fire on the same condition.
 - VALIDATION.md: Fernando's regression run of the 40-case suite on 0.1.51 (41/41).

@@ -459,20 +459,19 @@ def decide_statement(sql: str, ctx: Context) -> Decision:
         if (now_who.get("user") or "") != (who.get("user") or ""):
             return _ask(f"the preview of this statement ran as {who.get('user') or 'another identity'}, not "
                         f"{now_who.get('user') or 'the current one'}. Approve only if that's expected.")
-    base = entry.get("base_version")
     note = ""
-    if bool(_setting(cfg, "check_version", True)) and base is not None:
-        ok, now = ctx.call(lambda: ctx.backend().current_version(target))
-        if not ok or now is None:
-            return _ask(f"couldn't confirm {target} is unchanged since the preview (version {base}): {_why(ctx)}.")
-        if int(now) != int(base):
-            # OPTIMIZE / auto-compaction / VACUUM rewrite files but never rows: still the
-            # data the preview saw. Anything else, or a history that can't be read, denies.
-            ok2, same = ctx.call(lambda: ctx.backend().data_unchanged_between(target, int(base), int(now)))
-            if not (ok2 and same is True):
-                return _deny(f"{target} changed since the preview (version {base} -> {now}). Preview the statement "
-                             "again before running it.")
-            note = f"; {target} only had maintenance commits since (version {base} -> {now})"
+    if bool(_setting(cfg, "check_version", True)):
+        # OPTIMIZE / auto-compaction / VACUUM rewrite files but never rows: still the data the
+        # preview saw. Anything else, a recreated table, or a version that can't be read stops.
+        problem = ledger.check_target(ctx.backend, {**entry, "target": entry.get("target") or target}, ctx.call)
+        if problem:
+            kind, reason = problem
+            if kind == "ok":
+                note = f"; {reason}"
+            elif kind == "deny":
+                return _deny(f"{reason}. Preview the statement again before running it.")
+            else:
+                return _ask(f"{reason}: {_why(ctx)}.")
     if bool(_setting(cfg, "check_sources", True)):
         recorded = entry.get("sources")
         if not isinstance(recorded, dict):

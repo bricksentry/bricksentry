@@ -85,7 +85,7 @@ New keys may be added in minor releases. An unknown key keeps producing a warnin
   `key-column-removed`, `lineage-unavailable`, `many-rows-changed`, `near-duplicate-keys`,
   `new-nulls`, `null-keys`, `numeric-total-moved`, `offsetting-change`, `pii-column-changed`,
   `pii-column-feed`, `pii-downstream`, `pii-new-column`, `pii-table`, `pii-table-changed`,
-  `removal-budget`, `row-count-drop`, `row-filter`, `row-loss`, `test-alert`, `type-change`,
+  `removal-budget`, `row-count-drop`, `row-filter`, `row-loss`, `tags-unavailable`, `test-alert`, `type-change`,
   `unexpected-row-count`, `wide-blast-radius`.
   `pii-table` (in `builtin:default`) and `pii-table-changed` (in `pii` and `certified`) fire on the
   same condition, a change to a table tagged `pii`; both names stay.

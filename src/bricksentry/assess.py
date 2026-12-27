@@ -48,6 +48,7 @@ class Bricksentry:
         keys: list[str] | None = None,
         table: str | None = None,
         sample_pct: float | None = None,
+        base_version: int | None = None,
     ) -> TableDiff:
         spec = self.config.spec(table or base)
         d = diff_tables(
@@ -61,6 +62,7 @@ class Bricksentry:
             max_samples=self.config.max_samples,
             sample_guard=self.config.sample_guard,
             float_tolerance=self.config.float_tolerance,
+            base_version=base_version,
         )
         if not spec.near_duplicate_keys and d.near_duplicate_keys:
             d.near_duplicate_keys, d.near_duplicate_examples = 0, []
@@ -144,6 +146,18 @@ class Bricksentry:
             verdict, hits = self.policy.evaluate(
                 table, diff, nodes, tags, diff_error=err, measures=measures, lineage_error=lineage_err, columns=cols
             )
+            unread = []
+            if self.lineage.tags_error(table):
+                unread.append(f"table tags ({self.lineage.tags_error(table)})")
+            if col_note and "column tags unavailable" in col_note:
+                unread.append("column tags")
+            if unread:
+                # A pii or certified tag that can't be read must not count as "no tag".
+                hits = hits + [RuleHit(
+                    "tags-unavailable", Verdict.NEEDS_HUMAN, table,
+                    f"couldn't read the {' and '.join(unread)} of {table}, so rules that depend on tags "
+                    "(pii, certified) couldn't be checked")]
+                verdict = Verdict.worst([verdict, Verdict.NEEDS_HUMAN])
             if removed_keys is not None:
                 hits = [h for h in hits if h.rule != "diff-failed"] + [RuleHit(
                     "key-column-removed", Verdict.BLOCK, table,
@@ -263,8 +277,16 @@ class Bricksentry:
         created = bool(schema and self.backend.ensure_schema(schema))
         if schema and not created:
             self._sweep(schema)
+        # Read the target's version (and Delta table id) first, then clone that exact version
+        # and compare with it: a commit another job makes while the preview runs must not be
+        # mixed into the comparison or recorded as the version that was checked.
+        state = self.backend.table_state(target)
+        base_version = state.get("version") if state else None
         try:
-            self.backend.clone(target, clone)
+            if base_version is None:
+                self.backend.clone(target, clone)
+            else:
+                self.backend.clone_version(target, clone, int(base_version))
         except Exception as e:
             what = governed.from_error(e)
             if what:
@@ -295,7 +317,7 @@ class Bricksentry:
                 ) from None
             sources = self._sources_settled(before, sql, target)
             try:
-                diff = self.diff(target, result, keys=keys, table=target)
+                diff = self.diff(target, result, keys=keys, table=target, base_version=base_version)
             except KeyColumnRemoved as e:
                 diff = None
                 assessment = self.assess([target], errors={target: e})
@@ -316,7 +338,7 @@ class Bricksentry:
                         except Exception:
                             pass
         self._previewed.add(assessment.id)
-        self._record_preview(sql, target, diff, assessment, sources)
+        self._record_preview(sql, target, diff, assessment, sources, state)
         out = assessment.to_dict()
         out["preview"] = {"sandbox_table": result if keep else None, "executed_sql": rewritten}
         if expect and diff is not None:
@@ -364,8 +386,12 @@ class Bricksentry:
         limit = 1000
         try:
             hist = [h for h in self.backend.history(target, limit) if h.get("version") is not None]
-        except Exception:
-            return  # no history (not Delta, or not readable): nothing to add up
+        except Exception as e:
+            if (diff.pinned_versions or {}).get("base") is not None:
+                # The table has versions (the diff was pinned to one), so its history should
+                # answer: a failed read is "unknown", not "nothing removed".
+                self._budget_unchecked(assessment, target, budget, f"its history couldn't be read ({_first_line(e)})")
+            return  # no history (not Delta): nothing to add up
         if not hist:
             return
         hours = f"{budget['window_hours']:g}"
@@ -443,7 +469,7 @@ class Bricksentry:
         self._save(assessment)
 
     def _record_preview(self, sql: str, target: str, diff: TableDiff | None, assessment: Assessment,
-                        sources: dict[str, Any] | None = None) -> None:
+                        sources: dict[str, Any] | None = None, state: dict[str, Any] | None = None) -> None:
         """Note the preview in the ledger the Claude Code hook reads. Never fails the preview."""
         try:
             import time
@@ -458,19 +484,33 @@ class Bricksentry:
                 "ts": time.time(),
                 "fingerprint": fp,
                 "target": ledger.norm_table(target),
-                "base_version": ((diff.pinned_versions or {}).get("base") if diff is not None
-                                 else self.backend.current_version(target)),
+                "base_version": (state or {}).get("version"),
+                "base_id": (state or {}).get("id"),
                 "verdict": assessment.verdict.value,
                 "id": assessment.id,
                 "rules": sorted({h.rule for h in assessment.hits}),
                 "added": diff.added_rows if diff else "?", "removed": diff.removed_rows if diff else "?",
                 "changed": diff.changed_rows if diff else "?",
                 "identity": self._identity(),
+                "tags": self._tag_names(target),
                 "sources": sources if sources is not None else
                 {"complete": False, "reason": "sources weren't recorded", "objects": {}},
             })
         except Exception:
             pass
+
+    def _tag_names(self, table: str) -> list[str] | None:
+        """The table's tags and its columns' tags as names (``pii``, ``email:pii``), read afresh;
+        None when they can't be read. Names only, never values."""
+        try:
+            self.lineage.refresh()
+            _, tags = self.lineage.owner_and_tags(table)
+            if self.lineage.tags_error(table):
+                return None
+            cols = self.lineage.column_tags(table)
+        except Exception:
+            return None
+        return sorted(set(map(str, tags)) | {f"{c}:{t}" for c, ts in cols.items() for t in ts})
 
     def _identity(self) -> dict[str, str] | None:
         """The workspace and user the preview ran as, for the ledger. None if unknown."""
@@ -519,6 +559,9 @@ class Bricksentry:
 
         entry = ledger.find_by_id(assessment_id)
         if entry is None:
+            if assessment_id in self._previewed:  # previewed here, but the ledger couldn't be written
+                return ("the preview isn't in the preview ledger (it couldn't be written), so bricksentry can't "
+                        "confirm the tables are unchanged since")
             return None
         hook = getattr(self.config, "hook", None) or {}
 
@@ -541,16 +584,20 @@ class Bricksentry:
             except Exception:
                 return False, None
 
+        if bool(setting("check_version", True)):
+            problem = ledger.check_target(lambda: self.backend, entry, call)
+            if problem and problem[0] != "ok":
+                return problem[1]
+        tags_then = entry.get("tags")
         target = str(entry.get("target") or "")
-        base = entry.get("base_version")
-        if bool(setting("check_version", True)) and base is not None and target:
-            ok, now = call(lambda: self.backend.current_version(target))
-            if not ok or now is None:
-                return f"couldn't confirm {target} is unchanged since the preview (version {base})"
-            if int(now) != int(base):
-                ok2, same = call(lambda: self.backend.data_unchanged_between(target, int(base), int(now)))
-                if not (ok2 and same is True):
-                    return f"{target} changed since the preview (version {base} -> {now})"
+        if isinstance(tags_then, list) and target:
+            ok, tags_now = call(lambda: self._tag_names(target))
+            if not ok or tags_now is None:
+                return f"couldn't read the tags on {target}, so it can't confirm none were added since the preview"
+            added = sorted(set(tags_now) - set(tags_then))
+            if added:
+                return (f"{target} got new tag(s) since the preview ({', '.join(added)}), which the policy may "
+                        "treat differently")
         recorded = entry.get("sources")
         if bool(setting("check_sources", True)) and isinstance(recorded, dict):
             from bricksentry import sources
