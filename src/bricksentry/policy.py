@@ -78,7 +78,7 @@ KNOWN_CONDITIONS = {
     "table", "tag", "downstream_tag", "downstream_kind", "downstream_count_gt",
     "removed_pct_gt", "added_pct_gt", "changed_pct_gt", "row_count_change_pct_gt",
     "row_count_drop_pct_gt", "column_removed", "column_type_changed", "column_added",
-    "duplicate_keys", "key_column_duplicates", "near_duplicate_keys", "null_keys", "column", "sum_change_pct_gt", "null_increase_gt",
+    "duplicate_keys", "key_column_duplicates", "near_duplicate_keys", "null_keys", "column", "sum_change_pct_gt", "null_increase_gt", "nulls_appeared",
     "any_change", "diff_error", "lineage_error",
     "changed_column", "changed_column_tag", "downstream_column_tag", "offsetting_change",
 }
@@ -377,6 +377,19 @@ def _match(
             if not m:
                 return False, ""
             reasons.append(", ".join(_sum_move(c, values=False) for c in m[:3]))
+            continue
+        if cond == "nulls_appeared":
+            col = when.get("column")
+            m = [
+                c for c in diff.columns
+                if (col is None or c.column == col)
+                and c.base_nulls == 0 and (c.candidate_nulls or 0) > 0
+            ]
+            if bool(m) != bool(val):
+                return False, ""
+            if m:
+                reasons.append("column(s) with no NULLs before now have some: " + ", ".join(
+                    f"{c.column} ({c.candidate_nulls:,} NULL)" for c in m[:3]) + (f" and {len(m) - 3} more" if len(m) > 3 else ""))
             continue
         if cond == "null_increase_gt":
             col = when.get("column")

@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+From an outside tester's long pipeline run on 0.1.51. The cases are in `tests/test_0153.py`.
+
+- **History (SCD type 2) tables.** `history: true` under a table in `tables:` lets a column of the key repeat (the business key, such as `customer_id` in `[customer_id, valid_from]`), so the first update of a new history table is no longer blocked by `key-column-duplicates`. The whole key is still checked for duplicates.
+- **Behavior change: `agent-safe` asks when a column starts getting NULLs.** New condition `nulls_appeared` and rule `nulls-appeared` (`needs_human` in `agent-safe` only): a column with no NULLs before the change has some after it. Columns that already had NULLs aren't flagged.
+
 ## 0.1.52 (2026-12-27)
 
 - **Stricter preview freshness and fail-closed lookups.** A preview now compares the write with the exact table version it cloned and records the target's table id and tags; an approval no longer holds when the target was recreated or newly tagged, when the preview isn't in the ledger, or when a history or tag lookup failed (new rule `tags-unavailable`, `needs_human`). From an outside tester's report on 0.1.51; cases in `tests/test_0152.py`.
