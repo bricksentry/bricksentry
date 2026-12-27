@@ -298,11 +298,11 @@ Check out with `fetch-depth: 0` and give the job `pull-requests: write` permissi
 Or use the bundled GitHub Action, which also writes the report to the job summary:
 
 ```yaml
-- uses: bricksentry/bricksentry@v0.1.51
+- uses: bricksentry/bricksentry@v0.1.52
   with:
     config: bricksentry.yml
     fail-on: needs_human
-    version: "==0.1.51"    # optional: pin the package too (empty installs the latest)
+    version: "==0.1.52"    # optional: pin the package too (empty installs the latest)
 ```
 
 A complete workflow you can copy to `.github/workflows/bricksentry.yml`:
@@ -324,7 +324,7 @@ jobs:
           fetch-depth: 0
       # Build this PR's version of your pipeline into a per-PR schema first,
       # for example: databricks bundle deploy -t ci && databricks bundle run -t ci
-      - uses: bricksentry/bricksentry@v0.1.51
+      - uses: bricksentry/bricksentry@v0.1.52
         with:
           config: bricksentry.yml
           fail-on: needs_human
@@ -548,7 +548,7 @@ Don't point `BRICKSENTRY_LEDGER` or `assessment_store` at a Unity Catalog volume
 
 ## Project status: public beta
 
-bricksentry is in **public beta** (0.1.x). The author first tested it hard on Databricks Free Edition: ten adversarial rounds, then edge-case, scale (up to a billion rows) and platform rounds, and end-to-end runs with AI agents in Genie Code, Claude Code and Codex, with every serious finding fixed and re-verified ([VALIDATION.md](VALIDATION.md)). It has since been run on Databricks Premium on AWS: 1 billion rows, seven enterprise scenarios, the agent hook and the MCP server. Data engineers outside the project are now trying it on their own workspaces, including a PySpark notebook pipeline on classic compute on AWS, and an outside tester on Premium ran the tester kit (all checks passed), previewed changes to a 2-billion-row banking table and a 4.87-billion-row claims table, ran ten diff cases including sampled checks of a 3-billion-row table, and checked a 10-billion-row table, where one full comparison ran on every row. An independent reviewer has published adversarial reviews of releases from 0.1.43 to 0.1.51 on his own Premium trial workspace, with each finding fixed and re-tested or documented as a design choice ([VALIDATION.md](VALIDATION.md)). It has not yet run for weeks on another team's production pipelines, and there is no full validation report yet from classic compute, Azure or GCP. That's what the beta is for.
+bricksentry is in **public beta** (0.1.x). The author first tested it hard on Databricks Free Edition: ten adversarial rounds, then edge-case, scale (up to a billion rows) and platform rounds, and end-to-end runs with AI agents in Genie Code, Claude Code and Codex, with every serious finding fixed and re-verified ([VALIDATION.md](VALIDATION.md)). It has since been run on Databricks Premium on AWS: 1 billion rows, seven enterprise scenarios, the agent hook and the MCP server. Data engineers outside the project are now trying it on their own workspaces, including a PySpark notebook pipeline on classic compute on AWS, and an outside tester on Premium ran the tester kit (all checks passed), previewed changes to a 2-billion-row banking table and a 4.87-billion-row claims table, ran ten diff cases including sampled checks of a 3-billion-row table, and checked a 10-billion-row table, where one full comparison ran on every row. An independent reviewer has published adversarial reviews of releases from 0.1.43 to 0.1.51 on his own Premium trial workspace, with each finding fixed and re-tested or documented as a design choice ([VALIDATION.md](VALIDATION.md)). It has not yet run for weeks on another team's production pipelines, and there is no full validation report yet from classic compute or Azure (GCP was checked on serverless in December 2026). That's what the beta is for.
 
 **What you can rely on in the beta:**
 
@@ -565,14 +565,14 @@ bricksentry is in **public beta** (0.1.x). The author first tested it hard on Da
 |---|---|
 | Separate identities: an agent identity that isn't bricksentry's, and people exempt from column masks | A team with service principals runs the validation notebook under a second identity |
 | Classic compute (clusters and classic SQL warehouses), including its query-plan format | A validation report from classic compute |
-| AWS, Azure and GCP workspaces | Validation reports from at least two clouds (AWS done: Premium, by the maintainer and an outside tester; Azure or GCP still needed) |
+| AWS, Azure and GCP workspaces | Validation reports from at least two clouds (AWS done: Premium, by the maintainer and outside testers; GCP done on serverless; Azure still needed) |
 | The added time of the query-plan check on each agent preview, with several agents at once | Measured live |
 | Pull-request comments and `--from-git` on the current code | Re-run on a real repository |
 | The MCP server over weeks: long runs and restarts | A team running it day to day |
 | The plugin in Cursor (tested so far in Claude Code and Codex) | A Cursor user installs it and runs the two checks in the plugin README |
 | Count probing on listed tables (documented above) | Kept as documented, or an optional per-table limit if users ask for one |
 
-**1.0** comes when those are done and two or three outside teams have run it on real pipelines for a month without a serious finding. If you'd like to be one of them, [open an issue](https://github.com/bricksentry/bricksentry/issues) or run the [validation notebook](examples/databricks/bricksentry_validation.py) and [share the report](https://github.com/bricksentry/bricksentry/issues/new?template=validation_report.yml).
+**The plan:** a release candidate (1.0.0rc1) in mid-January 2027 freezes the names in [COMPATIBILITY.md](COMPATIBILITY.md). **1.0** comes when those are done and two or three outside teams have run it on real pipelines for a month without a serious finding, about mid-February at the earliest. If you'd like to be one of them, [open an issue](https://github.com/bricksentry/bricksentry/issues) or run the [validation notebook](examples/databricks/bricksentry_validation.py) and [share the report](https://github.com/bricksentry/bricksentry/issues/new?template=validation_report.yml).
 
 ## Known limits (v0.1.x)
 
