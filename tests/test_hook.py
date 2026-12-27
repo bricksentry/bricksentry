@@ -216,8 +216,8 @@ def test_preview_write_records_the_ledger(sentry):
                                                   "sales.orders", "duckdb")
     assert e["changed"] == 9
     # names, versions, verdicts and counts only: never a value from the table
-    assert set(e) == {"ts", "fingerprint", "target", "base_version", "verdict", "id", "rules", "added", "removed",
-                      "changed", "identity", "sources"}
+    assert set(e) == {"ts", "fingerprint", "target", "base_version", "base_id", "verdict", "id", "rules", "added", "removed",
+                      "changed", "identity", "sources", "tags"}
     assert e["identity"] is None  # a local engine has no workspace or user to bind to
     assert (ledger.path().stat().st_mode & 0o777) == 0o600
 
@@ -262,7 +262,7 @@ def test_hook_settings_typos_warn():
 def test_backticked_names_match_on_databricks(run):
     cfg = Config.from_dict({"backend": {"type": "databricks"}, "sandbox_schema": "main.sandbox"})
     ledger.record({"ts": time.time(), "fingerprint": ledger.fingerprint("DELETE FROM main.sales.orders WHERE x = 1"),
-                   "target": "main.sales.orders", "verdict": "pass", "base_version": None, "sources": NO_SOURCES})
+                   "target": "main.sales.orders", "verdict": "pass", "base_version": 1, "sources": NO_SOURCES})
     e = ev(MCP_SQL, statement="DELETE FROM `main`.`sales`.`orders` WHERE x = 1")
     assert run(e, cfg=cfg, be=Versions(1)).kind == "context"
 

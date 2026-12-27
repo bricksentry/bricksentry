@@ -151,3 +151,44 @@ def find(fp: str, target: str, max_age_s: float, now: float | None = None) -> di
             return d
         return None  # the newest match is too old (or from the future): a fresh preview is needed
     return None
+
+
+def check_target(backend: Any, entry: dict[str, Any], call) -> tuple[str, str] | None:
+    """Is the preview's target still the table the preview checked? ``backend`` is a callable
+    returning the backend, ``call(fn)`` runs a backend call and returns ``(ok, value)``.
+
+    Returns None when it is, ``("ok", note)`` when only maintenance commits (OPTIMIZE,
+    VACUUM) came since, else ``("deny" | "ask", reason)``. A preview that couldn't record the target's version on an
+    engine that has versions, a recreated table (new Delta table id) or a version that can't be
+    read now never counts as unchanged."""
+    target = str(entry.get("target") or "")
+    if not target:
+        return "ask", "the preview didn't record its target table"
+    base, base_id = entry.get("base_version"), entry.get("base_id")
+    def state():
+        be = backend()
+        if hasattr(be, "table_state"):
+            return be.table_state(target)
+        v = be.current_version(target)  # a minimal backend: version only
+        return None if v is None else {"id": None, "version": int(v)}
+
+    ok, now = call(state)
+    if not ok:
+        return "ask", f"couldn't confirm {target} is unchanged since the preview" + (
+            f" (version {base})" if base is not None else "")
+    if base is None:
+        if now is None and getattr(backend(), "name", "") != "databricks":
+            return None  # an engine without versions (DuckDB): nothing to compare
+        return "ask", (f"the preview couldn't record which version of {target} it checked, so it can't "
+                       "confirm the table is unchanged. Preview the statement again")
+    if now is None:
+        return "ask", f"couldn't read the version of {target}, so it can't confirm it's unchanged (version {base})"
+    if base_id and now.get("id") and now["id"] != base_id:
+        return "deny", (f"{target} was dropped and created again since the preview (new table id), so the "
+                        "preview no longer describes it. Preview the statement again before running it")
+    if int(now["version"]) != int(base):
+        ok2, same = call(lambda: backend().data_unchanged_between(target, int(base), int(now["version"])))
+        if not (ok2 and same is True):
+            return "deny", f"{target} changed since the preview (version {base} -> {now['version']})"
+        return "ok", f"{target} only had maintenance commits since (version {base} -> {now['version']})"
+    return None

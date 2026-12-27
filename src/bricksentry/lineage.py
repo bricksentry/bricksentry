@@ -41,6 +41,11 @@ class LineageProvider(ABC):
         """Tags on the table's columns: {column: {tag: value}}. Empty if unknown."""
         return {}
 
+    def tags_error(self, table: str) -> str | None:
+        """Why the table's tags couldn't be read by the last ``owner_and_tags`` call, or None.
+        An empty tag list then means "unknown", not "no tags"."""
+        return None
+
     def column_downstream(self, table: str, columns: list[str], depth: int = 2) -> list[ColumnImpact]:
         """Downstream columns fed by ``columns`` of ``table``, with their tags."""
         return []
@@ -190,11 +195,16 @@ class UnityCatalogLineage(LineageProvider):
         self._col_tag_cache: dict[str, dict[str, dict[str, str]]] = {}
         self._meta_cache: dict[str, tuple[str | None, dict[str, str]]] = {}
         self._exists: dict[str, bool] = {}  # True / False when information_schema answered; absent if unknown
+        self._tag_errors: dict[str, str] = {}
 
     def refresh(self) -> None:
         self._col_tag_cache.clear()
         self._meta_cache.clear()
         self._exists.clear()
+        self._tag_errors.clear()
+
+    def tags_error(self, table: str) -> str | None:
+        return self._tag_errors.get(table.lower())
 
     def _excluded(self, name: str) -> bool:
         n = name.lower()
@@ -294,8 +304,10 @@ class UnityCatalogLineage(LineageProvider):
                     tags = dict(tags)
                     tags[str(r["tag_name"])] = "" if r.get("tag_value") is None else str(r["tag_value"])
                     self._meta_cache[r["fqn"]] = (owner, tags)
-            except Exception:
-                pass
+            except Exception as e:  # unknown tags must not read as "no pii tag"
+                why = (str(e).strip().splitlines() or [type(e).__name__])[0][:200]
+                for n in batch:
+                    self._tag_errors[n.lower()] = why
 
 
     # --- column level -------------------------------------------------------------

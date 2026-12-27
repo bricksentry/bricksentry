@@ -131,8 +131,11 @@ def _uc(backend):
                     "t(table_catalog, table_schema, table_name, table_owner)")
     backend.execute("CREATE OR REPLACE TABLE sys3.table_tags AS SELECT * FROM (VALUES "
                     "('x', 'x', 'x', 'x', NULL)) t(catalog_name, schema_name, table_name, tag_name, tag_value)")
+    backend.execute("CREATE OR REPLACE TABLE sys3.column_tags AS SELECT * FROM (VALUES "
+                    "('x', 'x', 'x', 'x', 'x', NULL)) t(catalog_name, schema_name, table_name, column_name, tag_name, "
+                    "tag_value)")
     return UnityCatalogLineage(backend, lineage_table="sys3.table_lineage", tables_table="sys3.tables",
-                               tags_table="sys3.table_tags")
+                               tags_table="sys3.table_tags", column_tags_table="sys3.column_tags")
 
 
 def test_tag_added_after_first_check_is_seen(sentry):

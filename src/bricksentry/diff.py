@@ -61,8 +61,12 @@ def diff_tables(
     columns: list[str] | None = None,
     sample_guard: bool = True,
     float_tolerance: float | None = None,
+    base_version: int | None = None,
 ) -> TableDiff:
     """Diff ``base`` against ``candidate``.
+
+    ``base_version``: read ``base`` at this Delta version instead of its current one (a
+    preview passes the version it cloned, so a commit made meanwhile isn't mixed in).
 
     With ``sample_pct``, only a hash sample of keys is compared. ``sample_guard``
     (on by default) then checks the whole table: if the sample shows no change but a
@@ -72,7 +76,8 @@ def diff_tables(
     # Pin both tables to the Delta version they have now, and read every query at that
     # version: a table rewritten while the diff runs must not mix two states into one
     # result. Tables without versions (views, DuckDB) are read as they are.
-    seen = {base: backend.current_version(base), candidate: backend.current_version(candidate)}
+    seen = {base: base_version if base_version is not None else backend.current_version(base),
+            candidate: backend.current_version(candidate)}
     # Reading the schema at the pinned version doubles as the "can it time travel?"
     # probe (one query, not two); objects that refuse VERSION AS OF are read unpinned.
     pins: dict[str, int | None] = {}
@@ -84,7 +89,9 @@ def diff_tables(
                 known_cols[t] = backend.columns_at(t, v, strict=True)
                 pins[t] = v
             except Exception:
-                pass
+                if t == base and base_version is not None:
+                    raise RuntimeError(f"couldn't read {base} at version {base_version}, the version the preview "
+                                       "cloned, so the change can't be compared with it") from None
     # Column masks and row filters (Unity Catalog) change what bricksentry's identity
     # reads: a masked column can look unchanged while every value changed, and a row
     # filter hides rows from the counts. Neither can be verified, so both are reported.
