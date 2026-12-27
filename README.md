@@ -241,6 +241,21 @@ The agent also needs a way to run the checks: the MCP server above, or, in a Dat
 
 A skill and an instruction are still the agent's choice. The plugin also installs a Claude Code **PreToolUse hook** (`bricksentry hook pre-tool-use`) that runs before every Bash, file-edit and MCP tool call. When the call runs SQL against Databricks and the SQL writes to an existing table, the hook looks for a `preview_write` of that exact statement in the last 30 minutes, run on the same Databricks workspace (a preview from another workspace is denied; one run as another user makes it ask): `pass` or `warn` lets it run if the table and every table the statement reads (MERGE sources, joins, subqueries, and tables inside views and SQL functions) are unchanged since the preview (maintenance such as `OPTIMIZE`, auto-compaction or `VACUUM` doesn't count as a change), `needs_human` makes Claude Code ask you, `block` or no preview denies it, and anything it can't read is sent to you. It never approves anything by itself, and it doesn't let the agent edit `bricksentry.yml` or the preview ledger. Version checks narrow the gap between the preview and the write; they don't make the two one transaction, so a table can still change in the moment between the hook's check and the write. Details and settings are in the [plugin README](plugins/bricksentry/README.md#make-the-check-mandatory).
 
+### The same check for agents run by Omnigent (experimental)
+
+[Omnigent](https://github.com/omnigent-ai/omnigent) runs Claude Code, Codex, Cursor and other agents behind one policy layer. `bricksentry.integrations.omnigent.safe_writes` is that hook as an Omnigent policy: no preview or a `block` is `DENY`, `needs_human` is `ASK`, an error is `ASK`, and a passing preview gives no opinion, so it never loosens another policy. Add it to the agent YAML with the folder that holds `bricksentry.yml`:
+
+```yaml
+policies:
+  bricksentry_safe_writes:
+    type: function
+    handler: bricksentry.integrations.omnigent.safe_writes
+    factory_params:
+      project_dir: /path/to/project
+```
+
+Omnigent checks tool calls where the agent runs and again on its server when a policy asks, so install bricksentry and give it `bricksentry.yml`, the preview ledger and the Databricks sign-in in both places. Setup, the server's `policy_modules` line and limits: [docs/omnigent.md](docs/omnigent.md). Experimental: not covered by [COMPATIBILITY.md](COMPATIBILITY.md) yet.
+
 ### Agents can't write to production (the recommended setup)
 
 A hook inside the agent covers everyday work, but an agent can always run SQL some way the hook doesn't see (a Python file, a notebook, a tool it doesn't know). The only guarantee is permissions:

@@ -126,7 +126,8 @@ Inputs `config`, `base-ref`, `tables`, `fail-on`, `comment`, `slack-webhook`, `t
 - **Wording.** Reasons, summaries, markdown reports, PR comments, alert text and CLI messages.
   Don't match on them; match on verdicts and rule names.
 - **Speed and SQL.** The queries bricksentry runs, how many, and how long they take.
-- **Anything not listed above**, including modules and names starting with `_`.
+- **Anything not listed above**, including modules and names starting with `_`, and the experimental
+  `bricksentry.integrations` modules (Omnigent).
 
 ## Security fixes
 
