@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.53 (2026-12-27)
 
 - **Omnigent policy (experimental).** `bricksentry.integrations.omnigent.safe_writes` applies the Claude Code hook's check to agents run by [Omnigent](https://github.com/omnigent-ai/omnigent): a SQL write with no preview or a blocked one is denied, `needs_human` asks, errors ask. Maps Omnigent's shell and file tools (`sys_os_shell`, `sys_os_write`, `sys_os_edit`) and both MCP name forms. `POLICY_REGISTRY` lets an Omnigent server list it. No new dependency. Setup in [docs/omnigent.md](docs/omnigent.md).
 
