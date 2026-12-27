@@ -36,7 +36,9 @@ dbutils.library.restartPython()
 
 # COMMAND ----------
 
-import re, time, traceback
+import re
+import time
+import traceback
 
 dbutils.widgets.text("warehouse_id", "")
 dbutils.widgets.text("scratch_schema", "main.bricksentry_gaps")
@@ -60,6 +62,7 @@ STAGE = f"{SCRATCH}.orders_stage"
 
 import bricksentry
 from bricksentry import Bricksentry, Config
+
 
 def make_sentry(policy="builtin:default", client=None):
     cfg = Config.from_dict({
@@ -116,6 +119,7 @@ host = ctx.apiUrl().get() if ctx.apiUrl().isDefined() else "?"
 cloud = ("Azure" if "azuredatabricks.net" in host else "GCP" if "gcp.databricks.com" in host
          else "AWS" if "cloud.databricks.com" in host else "unknown")
 import os
+
 serverless = os.environ.get("IS_SERVERLESS", "").lower() == "true" or "client" in os.environ.get("DATABRICKS_RUNTIME_VERSION", "")
 cluster_kind = "serverless" if serverless else "classic cluster"
 w = sentry.backend.client.warehouses.get(WH)
@@ -158,7 +162,6 @@ WHEN MATCHED THEN UPDATE SET * WHEN NOT MATCHED THEN INSERT *"""
 
 def c1():
     raw, v, rules = preview(sentry, MERGE, expect={"changed": 10, "added": 5})
-    d = raw.get("preview") or {}
     record("C1 safe MERGE (10 updates, 5 new)", "pass or warn", f"{v} {rules}", v in ("pass", "warn"))
 run("C1 safe MERGE (10 updates, 5 new)", "pass or warn", c1)
 

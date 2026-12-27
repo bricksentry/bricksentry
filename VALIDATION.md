@@ -34,6 +34,29 @@ Please share what you see, especially from other clouds, classic compute and big
 - Workspace specifics (warehouse IDs, job IDs, users, internal table names) are left out on purpose.
 - **Reproduce it yourself:** [`scripts/verify_databricks.py`](scripts/verify_databricks.py) runs six of these checks on your own workspace (duplicate keys from a MERGE, the same MERGE done right, money moved between rows, a control change, and expected row counts that don't match and do), then confirms the table it previewed against wasn't changed. It works in one scratch schema it creates and drops, prints no hosts, IDs or emails, and exits 0 when everything passes. Genie Code wrote it and ran it in the 0.1.38 enterprise round (6 of 6 and the production check, about 3 minutes); it's in the repository as it ran, apart from the notebook's `%python` line. Results from other workspaces and clouds are welcome as GitHub issues.
 
+## Google Cloud and Unity Catalog PII tags (December 26, 2026)
+
+New notebook: [`examples/databricks/bricksentry_coverage_gaps.py`](examples/databricks/bricksentry_coverage_gaps.py), for the parts no one had tested on real Databricks. It prints where it ran and one results table, and drops everything it creates. We ran 0.1.51 with it on two workspaces, serverless notebooks and serverless SQL warehouses, 1,000-row order tables:
+
+| Case | AWS | Google Cloud |
+| --- | --- | --- |
+| Safe MERGE (10 updates, 5 new rows) | `pass` | `warn` (lineage-unavailable, see below) |
+| 3 duplicate keys inserted | `block` | `block` |
+| Half the rows deleted | `needs_human` (row-loss) | `needs_human` (row-loss) |
+| Rollback plan | `RESTORE ... VERSION AS OF 0` | same |
+| Target unchanged, no clones left | yes | yes |
+| Column tagged `pii` in Unity Catalog is read | yes | yes |
+| Change to the `pii` column (`builtin:pii`) | `needs_human` (pii-column-changed) | same |
+| Change to a column without the tag | no PII rule | no PII rule |
+| Any change to a table tagged `pii` | `needs_human` (pii-table-changed) | same |
+| Agent view of the tags | tags only, no row data | same |
+
+**10 of 10 on each cloud.** On Google Cloud the first run, minutes after the workspace was created, also reported `lineage-unavailable` on every preview, which `builtin:default` turns into `warn` and `builtin:pii` into `needs_human`. A rerun five minutes later found lineage working and no such hit. We didn't pin down the cause (most likely the new workspace's system tables were not ready yet); either way bricksentry said it couldn't check lineage instead of reporting no downstream.
+
+A statement that reads the target itself (`INSERT INTO t SELECT * FROM t`) is refused by the preview guard ("Production table name still present after rewrite"). That is by design: the preview can't point both sides at the clone safely.
+
+**Still not covered:** classic compute (both workspaces are serverless-only), Azure, a second identity with fewer rights (part S of the notebook, which needs a service principal), and bundle deploys.
+
 ## Regression run: Fernando on 0.1.51 (December 26, 2026)
 
 Fernando, a new independent tester, ran the 40-case Python API suite from Phani's 0.1.50 rounds (below) on 0.1.51 in a Databricks notebook. The figures are his. **41 of 41 checks passed**, with none failed or skipped (case 17 was split into JSON output and the Markdown report).
