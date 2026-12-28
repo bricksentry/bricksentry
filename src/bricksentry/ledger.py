@@ -91,6 +91,9 @@ def fingerprint(sql: str, target: str | None = None, dialect: str = "databricks"
     return hashlib.sha256(canon.encode()).hexdigest()
 
 
+LOCK_WAIT_S = 10.0  # then the preview isn't recorded, so its write is denied: fails closed
+
+
 @contextmanager
 def _locked(p: Path):
     """Hold an exclusive lock on ``<ledger>.lock`` (shared by every process), so a compaction can't drop
@@ -98,15 +101,18 @@ def _locked(p: Path):
     lock = p.with_name(p.name + ".lock")
     fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
     try:
-        if fcntl is not None:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-        elif msvcrt is not None:  # pragma: no cover - Windows
-            while True:
-                try:
-                    msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
-                    break
-                except OSError:
-                    time.sleep(0.01)
+        deadline = time.monotonic() + LOCK_WAIT_S
+        while True:  # a holder that hangs must not hang every preview after it
+            try:
+                if fcntl is not None:
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                elif msvcrt is not None:  # pragma: no cover - Windows
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise TimeoutError(f"another process has held {lock} for over {LOCK_WAIT_S:g} s") from None
+                time.sleep(0.01)
         yield
     finally:
         try:
@@ -132,8 +138,11 @@ def record(entry: dict[str, Any]) -> None:
             finally:
                 os.close(fd)
             _maybe_compact(p)
-    except Exception:
-        pass
+    except Exception as e:
+        import logging
+
+        logging.getLogger("bricksentry").warning(
+            "this preview wasn't recorded in the ledger (%s), so the hook won't match it; preview again", e)
 
 
 def _maybe_compact(p: Path) -> None:

@@ -757,6 +757,32 @@ def _is_ledger(p: str | None, cwd: str | None) -> bool:
 _CONFIG_MENTION = re.compile(r"\bbricksentry(\.ya?ml\b|\.y?[*?\[]|[*?\[])", re.I)
 
 
+# Programs that only print what they read. Not awk, sort or uniq: they can write files themselves.
+_READERS = {"cat", "head", "tail", "grep", "egrep", "rg", "jq", "wc", "ls", "stat", "file", "cut", "column"}
+
+
+def _only_reads(command: str) -> bool:
+    """A command made only of programs that read and print (``tail -5 previews.jsonl | jq .``), with no
+    redirection, ``-i`` edit or ``awk`` output file, so it can't change the ledger."""
+    if re.search(r"[<>`]|\$\(|\s-\w*i\b|--in-place|\bsystem\s*\(|\bprint\s*>|tee", command):
+        return False
+    try:
+        lex = shlex.shlex(command, posix=True, punctuation_chars="();<>|&\n")
+        lex.whitespace = " \t\r"
+        lex.whitespace_split = True
+        tokens = list(lex)
+    except ValueError:
+        return False
+    starts, first = [], True
+    for tok in tokens:
+        if tok in _SEPARATORS or tok in ("|", "|&"):
+            first = True
+        elif first:
+            starts.append(os.path.basename(tok))
+            first = False
+    return bool(starts) and all(name in _READERS for name in starts)
+
+
 def _names_ledger(text: str) -> bool:
     """The ledger by name, by its folder (globs included: ~/.bricksentry/prev*.jsonl), or by its path."""
     if not text:
@@ -829,7 +855,7 @@ def decide(event: dict[str, Any], load_config: Callable | None = None, make_back
                         "confirm it.")
     if tool == "Bash":
         cmd = str(ti.get("command") or "")
-        if _names_ledger(cmd):
+        if _names_ledger(cmd) and not _only_reads(cmd):
             return _deny("the preview ledger is written by bricksentry only.")
         redirected = re.findall(r">{1,2}\s*['\"]?([^\s'\"|;&>]+)", cmd)
         if (_CONFIG_WRITER.search(cmd) and _mentions_config(cmd, cwd)) or any(_is_config(t, cwd) for t in redirected):
