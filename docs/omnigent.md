@@ -18,6 +18,11 @@ Experimental: written against Omnigent `main` at commit 6a35112 (December 2026).
 
 Omnigent combines policies in order: any `DENY` wins, then any `ASK`, otherwise the call runs. A policy that has no opinion counts as allowing, but it never overrides another policy's `ASK` or `DENY`, so bricksentry never loosens your other policies. An exception that escaped a policy would be a `DENY` in Omnigent; this one catches its own errors and asks instead.
 
+**Warning: in Omnigent, `ASK` doesn't guarantee a person.** In a live run on Omnigent 0.27.0 with a session in "Auto" approval mode, a `DELETE` whose preview got `needs_human` was approved with no one clicking anything, and it ran (see [VALIDATION.md](../VALIDATION.md)). Omnigent holds a tool-call `ASK` until its approval request is answered, but the answer can come from a surface other than a person, and a policy can't mark an `ASK` as needing a person or tell which approval mode a session is in. Until bricksentry has its own setting for this, treat every `ASK` in the table above as something Omnigent may approve on its own:
+
+- Run sessions that can write to production tables in a mode where a person answers every approval, not "Auto", and not unattended, scheduled or automation runs.
+- Or give the agent a read-only identity and let a person or a job run the write (see the README, "Agents can't write to production").
+
 The verdict text that the Claude Code hook adds as context on a passing write has no place in an Omnigent response, so it isn't passed on.
 
 ## Set it up
