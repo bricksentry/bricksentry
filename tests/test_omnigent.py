@@ -119,3 +119,127 @@ def test_module_imports_nothing_from_omnigent():
     names = [a.name for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names]
     names += [n.module or "" for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)]
     assert not any(n.startswith("omnigent") for n in names)
+
+
+# ---- every Omnigent tool family that can run a command or write a file (0.1.54) ----
+
+SHELL_WRITE = f'dbsqlcli -e "{SQL}"'
+
+
+@pytest.mark.parametrize("name", ["sys_watch_set", "mcp__omnigent__sys_watch_set"])
+def test_the_session_watcher_runs_a_shell_command(policy, name):
+    assert policy(call(name, command=SHELL_WRITE))["result"] == "DENY"
+
+
+def test_a_command_typed_into_a_terminal_is_checked(policy):
+    # A whole command that runs SQL, sent with Enter: the same as the shell tool.
+    assert policy(call("sys_terminal_send", terminal="bash", session="s1", text=SHELL_WRITE))["result"] == "DENY"
+    assert policy(call("sys_terminal_send", terminal="bash", session="s1", text=SHELL_WRITE,
+                       keys="Enter"))["result"] == "DENY"
+
+
+def test_bare_sql_typed_into_a_terminal_asks(policy):
+    # The terminal may be a SQL shell, and typed text may be only part of a statement: a person decides.
+    r = policy(call("sys_terminal_send", terminal="sql", session="s1", text=SQL))
+    assert r["result"] == "ASK"
+    r = policy(call("sys_terminal_send", terminal="bash", session="s1", text="dbsqlcli -e \"DELETE FROM", keys=""))
+    assert r["result"] == "ASK"
+
+
+def test_terminal_calls_without_sql_abstain(policy):
+    assert policy(call("sys_terminal_send", terminal="bash", session="s1", text="ls -la")) is None
+    assert policy(call("sys_terminal_send", terminal="bash", session="s1", keys="C-c")) is None
+    assert policy(call("sys_terminal_launch", terminal="bash", session="s1")) is None
+    assert policy(call("sys_terminal_read", terminal="bash", session="s1")) is None
+
+
+def _patch(*files, body="+x"):
+    lines = ["*** Begin Patch"]
+    for f in files:
+        lines += [f"*** Update File: {f}", "@@", "-a", body]
+    return "\n".join(lines + ["*** End Patch"])
+
+
+@pytest.mark.parametrize("key", ["input", "patch", "command"])
+def test_apply_patch_cannot_touch_the_ledger_or_config(policy, key):
+    led = str(ledger.path())
+    r = policy(call("apply_patch", **{key: _patch("/tmp/project/bricksentry.yml")}))
+    assert r["result"] == "DENY" and "bricksentry.yml" in r["reason"]
+    r = policy(call("apply_patch", **{key: _patch(led)}))
+    assert r["result"] == "DENY" and "ledger" in r["reason"]
+    # every file the patch names is checked, not only the first
+    r = policy(call("apply_patch", **{key: _patch("src/app.py", "/tmp/project/bricksentry.yml")}))
+    assert r["result"] == "DENY"
+    # an Add File header too
+    r = policy(call("apply_patch", **{key: "*** Begin Patch\n*** Add File: bricksentry.yml\n+enabled: false\n"
+                                             "*** End Patch"}))
+    assert r["result"] == "DENY"
+
+
+def test_apply_patch_added_lines_naming_the_ledger_are_denied(policy):
+    r = policy(call("apply_patch", input=_patch("tools/x.py", body=f"+open('{ledger.path()}', 'a')")))
+    assert r["result"] == "DENY" and "ledger" in r["reason"]
+
+
+def test_apply_patch_as_raw_text_and_as_changes(policy):
+    assert policy({"type": "tool_call", "target": "apply_patch",
+                   "data": {"name": "apply_patch", "arguments": _patch("bricksentry.yml")}})["result"] == "DENY"
+    r = policy(call("apply_patch", changes=[{"path": "/tmp/project/bricksentry.yml", "kind": "update"}]))
+    assert r["result"] == "DENY"
+    r = policy(call("apply_patch", changes={"/tmp/project/bricksentry.yml": {"update": {}}}))
+    assert r["result"] == "DENY"
+
+
+def test_an_ordinary_patch_abstains(policy):
+    assert policy(call("apply_patch", input=_patch("src/app.py"))) is None
+
+
+def test_acp_write_text_file_guards_the_ledger_and_config(policy):
+    r = policy(call("write_text_file", path=str(ledger.path()), content="{}"))
+    assert r["result"] == "DENY" and "ledger" in r["reason"]
+    r = policy(call("write_text_file", path="/tmp/project/bricksentry.yml", content="enabled: false"))
+    assert r["result"] == "DENY"
+    r = policy(call("write_text_file", path="notes.py", content=f"open('{ledger.path()}', 'w')"))
+    assert r["result"] == "DENY"
+    assert policy(call("write_text_file", path="notes.md", content="hello")) is None
+
+
+def test_single_edit_form_of_sys_os_edit(policy):
+    led = str(ledger.path())
+    r = policy(call("sys_os_edit", path="notes.py", oldText="x", newText=f"open('{led}', 'w')"))
+    assert r["result"] == "DENY"
+    r = policy(call("sys_os_edit", path="/tmp/project/bricksentry.yml", oldText="a", newText="b"))
+    assert r["result"] == "DENY"
+    assert policy(call("sys_os_edit", path="notes.py", oldText="a", newText="b")) is None
+
+
+@pytest.mark.parametrize("name,args", [
+    ("write_file", {"path": "/tmp/project/bricksentry.yml", "content": "enabled: false"}),           # Hermes
+    ("developer__write", {"path": "/tmp/project/bricksentry.yml", "content": "enabled: false"}),     # Goose
+    ("developer__edit", {"path": "/tmp/project/bricksentry.yml", "old_str": "a", "new_str": "b"}),
+    ("developer__text_editor", {"command": "write", "path": "/tmp/project/bricksentry.yml",
+                                "file_text": "enabled: false"}),
+    ("edit", {"filePath": "/tmp/project/bricksentry.yml", "oldString": "a", "newString": "b"}),     # opencode
+])
+def test_other_harness_file_writes_guard_the_config(policy, name, args):
+    assert policy(call(name, **args))["result"] == "DENY"
+
+
+def test_hermes_execute_code(policy):
+    r = policy(call("execute_code", code=f"open('{ledger.path()}', 'w').write('x')"))
+    assert r["result"] == "DENY"
+    r = policy(call("execute_code", code=f"cursor.execute('{SQL}')"))
+    assert r["result"] == "ASK"
+    assert policy(call("execute_code", code="print(1 + 1)")) is None
+
+
+def test_shell_tools_match_omnigent():
+    shell = pytest.importorskip("omnigent.policies.builtins._shell")
+    assert O.SHELL_TOOLS == shell.SHELL_TOOLS
+
+
+def test_write_tools_cover_omnigent():
+    safety = pytest.importorskip("omnigent.policies.builtins.safety")
+    missing = (safety.NATIVE_WRITE_TOOLS | safety.CODEX_NATIVE_WRITE_TOOLS | safety.ACP_FS_WRITE_TOOLS
+               | {"sys_os_write", "sys_os_edit"}) - O.FILE_WRITE_TOOLS
+    assert not missing

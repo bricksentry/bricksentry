@@ -34,35 +34,154 @@ from collections.abc import Callable
 from typing import Any
 
 # Omnigent's shell tools (omnigent/policies/builtins/_shell.py SHELL_TOOLS), the command in
-# arguments["command"]. Copied, not imported, so bricksentry doesn't depend on Omnigent.
+# arguments["command"]. Copied, not imported, so bricksentry doesn't depend on Omnigent; a test
+# fails when the two lists differ.
 SHELL_TOOLS = frozenset({
-    "sys_os_shell", "Bash", "bash", "Shell", "terminal", "developer__shell", "shell",
+    "sys_os_shell", "sys_watch_set", "mcp__omnigent__sys_watch_set",
+    "Bash", "bash", "Shell", "terminal", "developer__shell", "shell",
 })
-# File tools whose arguments are {path, content} or {path, edits: [{oldText, newText}]}:
-# Omnigent's own and pi's. Claude Code's Write/Edit/MultiEdit/NotebookEdit pass through as is.
-_PATH_WRITE = frozenset({"sys_os_write", "write"})
-_PATH_EDIT = frozenset({"sys_os_edit", "edit"})
+# Claude Code's file tools: passed to the hook as they are.
+_NATIVE_WRITE = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
+# Every other tool that writes a file: Omnigent's own (sys_os_*), pi's and opencode's
+# (write, edit), the ACP write goose and qwen delegate (write_text_file), Codex's apply_patch,
+# Hermes' write_file and Goose's developer extension. Their arguments differ by agent, so every
+# usual path key and body key is read.
+FILE_WRITE_TOOLS = _NATIVE_WRITE | frozenset({
+    "sys_os_write", "sys_os_edit", "write", "edit", "write_text_file", "apply_patch",
+    "write_file", "developer__write", "developer__edit", "developer__text_editor",
+})
+_TERMINAL_SEND = "sys_terminal_send"
+_RUN_CODE = frozenset({"execute_code"})  # Hermes
+_PATH_KEYS = ("path", "file_path", "filePath", "notebook_path", "target_file")
+_BODY_KEYS = ("content", "file_text", "text", "new_str", "newText", "new_string", "newString", "new_source")
+_PATCH_KEYS = ("command", "patch", "input")
+_PATCH_HEADERS = ("*** Add File: ", "*** Update File: ", "*** Delete File: ", "*** Move to: ")
 _RESULT = {"ask": "ASK", "deny": "DENY"}
+_ORDER = {None: 0, "context": 1, "ask": 2, "deny": 3}
+
+
+class _Ask:
+    kind = "ask"
+
+    def __init__(self, reason: str):
+        self.reason = reason
+
+
+def _patch_text(args: Any) -> str:
+    if isinstance(args, str):
+        return args
+    if not isinstance(args, dict):
+        return ""
+    parts = []
+    for key in _PATCH_KEYS:
+        v = args.get(key)
+        if isinstance(v, list):
+            v = "\n".join(x for x in v if isinstance(x, str))
+        if isinstance(v, str):
+            parts.append(v)
+    return "\n".join(parts)
+
+
+def _patch_files(args: Any) -> tuple[list[str], str]:
+    """Every file an apply_patch call names (Add, Update, Delete, Move to, or a ``changes`` entry),
+    and the text of its added lines. Header lines are read wherever they are, even inside a hunk:
+    naming one too many files only means one more check."""
+    text = _patch_text(args)
+    files, added = [], []
+    for line in text.split("\n"):
+        stripped = line.strip()
+        for h in _PATCH_HEADERS:
+            if stripped.startswith(h) and stripped[len(h):].strip():
+                files.append(stripped[len(h):].strip())
+        if line.startswith("+"):
+            added.append(line[1:])
+    changes = args.get("changes") if isinstance(args, dict) else None
+    if isinstance(changes, dict):
+        files += [k for k in changes if isinstance(k, str) and k]
+        changes = list(changes.values())
+    if isinstance(changes, list):
+        for c in changes:
+            stack = [c]
+            while stack:
+                d = stack.pop()
+                if not isinstance(d, dict):
+                    continue
+                for key in ("path", "move_path", "movePath"):
+                    if isinstance(d.get(key), str) and d[key]:
+                        files.append(d[key])
+                for key in ("content", "diff", "unified_diff", "new_content"):
+                    if isinstance(d.get(key), str):
+                        added.append(d[key])
+                stack += [v for v in d.values() if isinstance(v, dict)]
+    return files, "\n".join(added)
+
+
+def _file_events(name: str, args: dict[str, Any], project_dir: str | None) -> list[dict[str, Any]]:
+    """A file write as one hook ``MultiEdit`` event per file it touches, each carrying all the new text."""
+    if name == "apply_patch":
+        paths, body = _patch_files(args)
+    else:
+        paths = [args[k] for k in _PATH_KEYS if isinstance(args.get(k), str) and args[k]]
+        paths += [p for p in (args.get("paths") or []) if isinstance(p, str) and p]
+        bodies = [str(args[k]) for k in _BODY_KEYS if isinstance(args.get(k), str)]
+        for e in args.get("edits") or []:
+            if isinstance(e, dict):
+                bodies += [str(e[k]) for k in _BODY_KEYS if isinstance(e.get(k), str)]
+        body = "\n".join(bodies)
+    edits = [{"old_string": "", "new_string": body}]
+    return [{"tool_name": "MultiEdit", "tool_input": {"file_path": p, "edits": edits}, "cwd": project_dir}
+            for p in (paths or [None])]
+
+
+def to_hook_events(name: str, arguments: Any, project_dir: str | None) -> list[dict[str, Any]]:
+    """An Omnigent tool call as the Claude Code hook events that :func:`bricksentry.hook.decide` reads."""
+    args = arguments if isinstance(arguments, dict) else {}
+    if name in SHELL_TOOLS:
+        return [{"tool_name": "Bash", "tool_input": {"command": str(args.get("command") or "")}, "cwd": project_dir}]
+    if name == _TERMINAL_SEND:
+        return [{"tool_name": "Bash", "tool_input": {"command": str(args.get("text") or "")}, "cwd": project_dir}]
+    if name in _RUN_CODE:
+        code = str(args.get("code") or args.get("content") or "")
+        return [{"tool_name": "MultiEdit", "tool_input": {"file_path": None,
+                 "edits": [{"old_string": "", "new_string": code}]}, "cwd": project_dir}]
+    if name in _NATIVE_WRITE:
+        return [{"tool_name": name, "tool_input": args, "cwd": project_dir}]
+    if name in FILE_WRITE_TOOLS:
+        return _file_events(name, arguments if name == "apply_patch" else args, project_dir)
+    if "__" in name and not name.startswith("mcp__"):
+        return [{"tool_name": "mcp__" + name, "tool_input": args, "cwd": project_dir}]  # server__tool
+    return [{"tool_name": name, "tool_input": args, "cwd": project_dir}]
 
 
 def to_hook_event(name: str, arguments: dict[str, Any], project_dir: str | None) -> dict[str, Any]:
-    """An Omnigent tool call as the Claude Code hook event that :func:`bricksentry.hook.decide` reads."""
-    args = arguments if isinstance(arguments, dict) else {}
-    if name in SHELL_TOOLS:
-        tool, ti = "Bash", {"command": str(args.get("command") or "")}
-    elif name in _PATH_WRITE:
-        tool, ti = "Write", {"file_path": args.get("path"), "content": args.get("content")}
-    elif name in _PATH_EDIT:
-        edits = [e for e in (args.get("edits") or []) if isinstance(e, dict)]
-        tool, ti = "MultiEdit", {
-            "file_path": args.get("path"),
-            "edits": [{"old_string": e.get("oldText"), "new_string": e.get("newText")} for e in edits],
-        }
-    elif "__" in name and not name.startswith("mcp__"):
-        tool, ti = "mcp__" + name, args  # Omnigent may name an MCP tool server__tool
-    else:
-        tool, ti = name, args
-    return {"tool_name": tool, "tool_input": ti, "cwd": project_dir}
+    """The first of :func:`to_hook_events` (kept for 0.1.53 callers)."""
+    return to_hook_events(name, arguments, project_dir)[0]
+
+
+def _unmatched_sql(name: str, args: Any) -> str | None:
+    """Text that runs a SQL write which can't be matched to one preview: why, or None."""
+    from bricksentry import hook as H
+
+    args = args if isinstance(args, dict) else {}
+    if name == _TERMINAL_SEND:
+        text = str(args.get("text") or "")
+        if not H._SQL_WRITE_ANYWHERE.search(text):
+            return None
+        keys = str(args.get("keys", "Enter"))
+        if "Enter" not in keys.split() and "C-m" not in keys.split():
+            return ("bricksentry: this types a SQL write into a terminal without running it, so the whole statement "
+                    "can't be matched to a preview. A person should confirm it.")
+        statements, _ = H.sql_from_bash(text)
+        if not statements and not H._RUNNER.search(text):
+            return ("bricksentry: this types a SQL write into a terminal, which may be a SQL shell, so it can't be "
+                    "matched to a preview. Run it through a SQL tool, or have a person confirm it.")
+        return None
+    if name in _RUN_CODE:
+        code = str(args.get("code") or args.get("content") or "")
+        if H._SQL_WRITE_ANYWHERE.search(code):
+            return ("bricksentry: this code seems to run a SQL write, which can't be matched to a preview. Run the "
+                    "statement through a SQL tool, or have a person confirm it.")
+    return None
 
 
 def safe_writes(project_dir: str | None = None, time_limit_s: float = 45.0,
@@ -81,9 +200,20 @@ def safe_writes(project_dir: str | None = None, time_limit_s: float = 45.0,
             decide = _decide
             if decide is None:
                 from bricksentry.hook import decide
-            d = decide(to_hook_event(name, data.get("arguments") or {}, project_dir), time_limit_s=time_limit_s)
-            result = _RESULT.get(getattr(d, "kind", None))
-            return {"result": result, "reason": d.reason} if result else None
+            arguments = data.get("arguments")
+            if arguments is None:
+                arguments = {}
+            worst: Any = None
+            for e in to_hook_events(name, arguments, project_dir):
+                d = decide(e, time_limit_s=time_limit_s)
+                if _ORDER.get(getattr(d, "kind", None), 0) > _ORDER.get(getattr(worst, "kind", None), 0):
+                    worst = d
+            if getattr(worst, "kind", None) not in ("ask", "deny"):
+                why = _unmatched_sql(name, arguments)
+                if why:
+                    worst = _Ask(why)
+            result = _RESULT.get(getattr(worst, "kind", None))
+            return {"result": result, "reason": worst.reason} if result else None
         except Exception as e:  # never let a bug here allow a write
             return {"result": "ASK",
                     "reason": f"bricksentry: the policy couldn't check this call ({type(e).__name__}: {str(e)[:200]})."}
