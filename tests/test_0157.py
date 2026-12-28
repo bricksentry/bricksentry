@@ -98,6 +98,11 @@ def test_the_same_previewed_write_twice_is_denied(decide, command):
     f"read -t 60 x; {RUN}",
     f"until [ -f go ]; do sleep 1; done; {RUN}",
     f"for i in 1 2; do {RUN}; done",
+    f"nohup {RUN} &",
+    f"({RUN}) &",
+    f"{RUN} &",
+    f"( sleep 45; {RUN} )",
+    f"python3 gen.py | {RUN}",
 ])
 def test_a_previewed_write_after_something_that_can_wait_is_denied(decide, command):
     d = decide(command)
@@ -109,6 +114,9 @@ def test_a_previewed_write_after_something_that_can_wait_is_denied(decide, comma
     f"export DBSQLCLI_HOST_NAME=h && {RUN}",
     f"{RUN} | head -5",
     f"{RUN} && echo done",
+    f"DBSQLCLI_HTTP_PATH=/sql/1.0/x {RUN}",
+    f"uvx {RUN}",
+    f"{RUN} && sleep 45",
 ])
 def test_quick_setup_and_output_handling_still_run(decide, command):
     assert decide(command).kind in (None, "context")

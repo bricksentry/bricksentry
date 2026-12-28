@@ -239,7 +239,8 @@ def dbx():
 
 def add(sql, sources_rec, base_version=12):
     e = {"ts": time.time(), "fingerprint": ledger.fingerprint(sql, T, "databricks"), "target": T,
-         "verdict": "pass", "base_version": base_version, "id": "a1", "rules": [], "added": 0, "removed": 0,
+         "verdict": "pass", "base_version": base_version, "base_id": "id-o", "id": "a1", "rules": [], "added": 0,
+         "removed": 0,
          "changed": 1, "identity": None}
     if sources_rec is not None:
         e["sources"] = sources_rec

@@ -226,7 +226,14 @@ def check_target(backend: Any, entry: dict[str, Any], call) -> tuple[str, str] |
                        "confirm the table is unchanged. Preview the statement again")
     if now is None:
         return "ask", f"couldn't read the version of {target}, so it can't confirm it's unchanged (version {base})"
-    if base_id and now.get("id") and now["id"] != base_id:
+    if now.get("id") and not base_id:
+        # The engine has table ids but the preview didn't record one (a server older than 0.1.52): a table
+        # dropped and created again at the same version number would look unchanged.
+        return "deny", (f"the preview didn't record which table {target} was (its table id), so it can't confirm "
+                        "the table wasn't dropped and created again. Preview the statement again")
+    if base_id and not now.get("id"):
+        return "ask", f"couldn't read the table id of {target}, so it can't confirm it's the table the preview checked"
+    if base_id and now["id"] != base_id:
         return "deny", (f"{target} was dropped and created again since the preview (new table id), so the "
                         "preview no longer describes it. Preview the statement again before running it")
     if int(now["version"]) != int(base):
