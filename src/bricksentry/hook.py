@@ -319,6 +319,85 @@ def _stdin_text(stdin: tuple | None, before: list[str] | None, cwd: str | None, 
     return None  # nothing piped in: the runner reads an empty input
 
 
+# Commands that may come before a SQL write in the same shell command: they finish at once, so the
+# write still runs right after the check. Anything else (sleep, a script, a loop, read) could wait.
+_SETUP = {"cd", "pushd", "popd", "export", "set", "unset", "echo", "printf", "mkdir", "true", ":"}
+_LAUNCHERS = {"env", "uvx", "uv", "run", "pipx", "exec", "command"}
+_ASSIGNMENT = re.compile(r"^[A-Za-z_]\w*=")
+
+
+def _not_alone(command: str) -> str | None:
+    """Why a shell command doesn't run its SQL write right away, or None when it does: only quick setup
+    (``cd``, ``export``, writing a file with ``cat > f <<EOF``) may come first, and the write may not be
+    sent to the background."""
+    command, _ = _heredocs(command)
+    if len(command) > MAX_SHELL_CHARS:
+        return "this command is too long to check"
+    lex = shlex.shlex(command, posix=True, punctuation_chars="();<>|&\n")
+    lex.whitespace = " \t\r"
+    lex.whitespace_split = True
+    try:
+        tokens = list(lex)
+    except ValueError:
+        return "this command can't be read"
+    pipelines: list[tuple[list[list[str]], str]] = []  # (stages, the separator after it)
+    stages: list[list[str]] = [[]]
+    for tok in tokens + ["\n"]:
+        if tok in _SEPARATORS:
+            pipelines.append(([st for st in stages if st], tok))  # empty ones keep the separators, ") &"
+            stages = [[]]
+        elif tok in ("|", "|&"):
+            stages.append([])
+        else:
+            stages[-1].append(tok)
+
+    def words(stage: list[str]) -> list[str]:
+        out, i = [], 0
+        while i < len(stage):
+            if stage[i] in ("<", ">", ">>", ">&", "&>", "<<", "<<-", "<<<"):
+                i += 2
+                continue
+            out.append(stage[i])
+            i += 1
+        return out
+
+    for p_i, (stages, sep) in enumerate(pipelines):
+        if not stages:
+            continue
+        at = None
+        for n, stage in enumerate(stages):
+            w = words(stage)
+            k = next((k for k, x in enumerate(w) if os.path.basename(x) in _RUNNER_NAMES), None)
+            if k is not None:
+                at = (n, w, k)
+                break
+        if at is None:
+            for stage in stages:
+                w = [x for x in words(stage) if not _ASSIGNMENT.match(x)]
+                name = os.path.basename(w[0]) if w else ""
+                writes_file = name == "cat" and any(t in (">", ">>") for t in stage)
+                if w and name not in _SETUP and not writes_file:
+                    return f"`{w[0]}` runs before the write in the same command and could delay it"
+            continue
+        n, w, k = at
+        for stage in stages[:n]:  # what feeds the runner: a file or text, nothing that waits
+            first = os.path.basename(words(stage)[0]) if words(stage) else ""
+            if first not in ("cat", "echo", "printf"):
+                return f"`{first}` feeds the write and could delay it"
+        odd = [x for x in w[:k] if not _ASSIGNMENT.match(x) and os.path.basename(x) not in _LAUNCHERS]
+        if odd:
+            return f"`{odd[0]}` wraps the write and could delay it"
+        background = sep == "&"
+        for later, later_sep in pipelines[p_i + 1:]:  # "( write ) &": the "&" comes after the ")"
+            if later:
+                break
+            background = background or later_sep == "&"
+        if background:
+            return "this command sends the write to the background"
+        return None
+    return None
+
+
 def sql_from_bash(command: str, cwd: str | None = None) -> tuple[list[str], bool]:
     """(statements found, whether the command seems to run SQL we couldn't read).
 
@@ -787,6 +866,16 @@ def decide(event: dict[str, Any], load_config: Callable | None = None, make_back
     if unparsed:
         return _ask("this command seems to run a SQL write, but the statement can't be taken out of it to match a "
                     "preview. Run the statement through a SQL tool, or have a person confirm it.")
+    if tool == "Bash":
+        writes = [sql for sql in statements if _writes(sql)]
+        if len(writes) > 1:
+            return _deny("this command runs more than one SQL write (even the same one twice), and a preview "
+                         "describes one run of one statement. Run each previewed write as its own command.")
+        if writes:
+            why = _not_alone(str(ti.get("command") or ""))
+            if why:
+                return _deny(f"{why}, so the table could change between this check and the write. Run the "
+                             "previewed write as its own command.")
     worst = NOTHING
     for sql in statements:
         d = decide_statement(sql, ctx)
