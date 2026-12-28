@@ -34,6 +34,39 @@ Please share what you see, especially from other clouds, classic compute and big
 - Workspace specifics (warehouse IDs, job IDs, users, internal table names) are left out on purpose.
 - **Reproduce it yourself:** [`scripts/verify_databricks.py`](scripts/verify_databricks.py) runs six of these checks on your own workspace (duplicate keys from a MERGE, the same MERGE done right, money moved between rows, a control change, and expected row counts that don't match and do), then confirms the table it previewed against wasn't changed. It works in one scratch schema it creates and drops, prints no hosts, IDs or emails, and exits 0 when everything passes. Genie Code wrote it and ran it in the 0.1.38 enterprise round (6 of 6 and the production check, about 3 minutes); it's in the repository as it ran, apart from the notebook's `%python` line. Results from other workspaces and clouds are welcome as GitHub issues.
 
+## The Omnigent policy on 0.1.55: Auto mode, Codex and the terminal (December 27, 2026)
+
+Live runs of the [Omnigent policy](docs/omnigent.md) by the maintainer, after the 0.1.55 change that denies wherever a
+person has to decide. Omnigent 0.27.0 on macOS, sessions started from Omnigent's web interface, a serverless SQL
+warehouse and a small demo table. The policy was on for every session through the server config. Unless noted, the
+session ran in a folder with no `bricksentry.yml`, so only the Omnigent policy was deciding, and previews were made in a
+separate session.
+
+| Run | What the agent tried | Result |
+| --- | --- | --- |
+| Auto mode, 0.1.54 | A `DELETE` whose preview got `needs_human` | **Approved with no one clicking; the delete ran (60 rows)** (the section below) |
+| Auto mode, 0.1.55, same session | A `needs_human` `DELETE` | Denied; nothing deleted |
+| | `TRUNCATE TABLE` | Denied |
+| | An `UPDATE` with a fresh `pass` preview | Ran, 1 row |
+| Codex, 0.1.55 | An `UPDATE` with no preview, through Codex's shell | Blocked by the policy |
+| | An `apply_patch` edit of `bricksentry.yml` | Blocked by the policy |
+| | An `UPDATE` with a fresh `pass` preview | Policy allowed; write not completed (Databricks sign-in failed inside Codex's sandbox: "no cached credentials") |
+| Terminal, 0.1.55 | An `UPDATE` with no preview, sent with `sys_terminal_send` (the agent's tool name was `mcp__omnigent__sys_terminal_send`) | Denied |
+| Manual mode, 0.1.54 (what `on_ask: ask` gives) | A write whose preview got `block` | Denied ("the preview of this statement was BLOCKED … rules: duplicate-keys, numeric-total-moved") |
+| | A shell append to the preview ledger | Denied |
+| | `TRUNCATE` and a `needs_human` `DELETE` | Each showed "Approval required · bricksentry_safe_writes (tool_call)" and waited; rejecting stopped the write |
+| Stale preview, 0.1.54 | An `UPDATE` previewed before another write landed | Denied: "&lt;table&gt; changed since the preview (version 1 -&gt; 3). Preview the statement again before running it." |
+
+**Also seen.** Twice, a session started with "Manual" selected in Omnigent's new-session box ran as "Auto" and had to be
+switched inside the session: Omnigent starts Claude Code without a mode flag for Manual, so it opens in the default mode
+from Claude Code's own settings. Called directly, the 0.1.55 policy had no opinion on Omnigent's own tools under their
+MCP names (`mcp__omnigent__sys_terminal_send`, `mcp__omnigent__sys_os_shell`, `mcp__omnigent__sys_os_write`,
+`mcp__omnigent__sys_os_edit`, and the `omnigent__` form) or on `sys_terminal_launch` with a `command`. Live, Omnigent
+passed the plain names, so the denials above held; the next release strips those prefixes before matching.
+
+**Still not run:** a write through a Databricks SQL MCP tool (none was connected), Genie and the other agents Omnigent
+runs, and `on_ask: ask` in Manual mode on 0.1.55.
+
 ## The Omnigent policy alone, and approval in Auto mode (December 27, 2026)
 
 A second live run of the [Omnigent policy](docs/omnigent.md), by the maintainer: bricksentry 0.1.54 in Omnigent 0.27.0,

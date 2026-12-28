@@ -55,6 +55,18 @@ FILE_WRITE_TOOLS = _NATIVE_WRITE | frozenset({
     "write_file", "developer__write", "developer__edit", "developer__text_editor",
 })
 _TERMINAL_SEND = "sys_terminal_send"
+_TERMINAL_LAUNCH = "sys_terminal_launch"
+# Omnigent's own tools can arrive under their MCP names (mcp__omnigent__sys_os_shell); its builtin
+# policies strip the prefix before matching (omnigent/policies/builtins/containment.py).
+_OMNIGENT_PREFIXES = ("mcp__omnigent__", "omnigent__")
+
+
+def canonical_name(name: str) -> str:
+    """The tool name with an Omnigent MCP prefix removed, so both forms are checked the same way."""
+    for prefix in _OMNIGENT_PREFIXES:
+        if name.startswith(prefix) and len(name) > len(prefix):
+            return name[len(prefix):]
+    return name
 _RUN_CODE = frozenset({"execute_code"})  # Hermes
 _PATH_KEYS = ("path", "file_path", "filePath", "notebook_path", "target_file")
 _BODY_KEYS = ("content", "file_text", "text", "new_str", "newText", "new_string", "newString", "new_source")
@@ -140,10 +152,13 @@ def _file_events(name: str, args: dict[str, Any], project_dir: str | None) -> li
 def to_hook_events(name: str, arguments: Any, project_dir: str | None) -> list[dict[str, Any]]:
     """An Omnigent tool call as the Claude Code hook events that :func:`bricksentry.hook.decide` reads."""
     args = arguments if isinstance(arguments, dict) else {}
+    name = canonical_name(name)
     if name in SHELL_TOOLS:
         return [{"tool_name": "Bash", "tool_input": {"command": str(args.get("command") or "")}, "cwd": project_dir}]
     if name == _TERMINAL_SEND:
         return [{"tool_name": "Bash", "tool_input": {"command": str(args.get("text") or "")}, "cwd": project_dir}]
+    if name == _TERMINAL_LAUNCH:  # starts a command from the agent spec; check one if it is passed anyway
+        return [{"tool_name": "Bash", "tool_input": {"command": str(args.get("command") or "")}, "cwd": project_dir}]
     if name in _RUN_CODE:
         code = str(args.get("code") or args.get("content") or "")
         return [{"tool_name": "MultiEdit", "tool_input": {"file_path": None,
@@ -166,6 +181,7 @@ def _unmatched_sql(name: str, args: Any) -> str | None:
     """Text that runs a SQL write which can't be matched to one preview: why, or None."""
     from bricksentry import hook as H
 
+    name = canonical_name(name)
     args = args if isinstance(args, dict) else {}
     if name == _TERMINAL_SEND:
         text = str(args.get("text") or "")
