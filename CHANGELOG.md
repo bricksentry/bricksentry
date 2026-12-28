@@ -3,6 +3,9 @@
 ## Unreleased
 
 - **Behavior change: the Omnigent policy (experimental) denies when a person has to decide.** A preview that got `needs_human`, SQL or a script bricksentry can't check, and the policy's own errors now return `DENY` instead of `ASK`. In a live run, Omnigent's "Auto" approval mode approved a `needs_human` delete with no one clicking anything, and a policy can't tell which mode a session is in. New factory parameter `on_ask: ask` restores the old behaviour for setups where a person answers every approval. See [docs/omnigent.md](docs/omnigent.md#what-it-decides).
+- **The preview ledger is safe with several writers.** Appends and the compaction that trims the ledger now hold a lock on `<ledger>.lock`, and each compaction writes its own temporary file. Before, a compaction could drop a preview another process had just recorded. Found in a stress test with 8 processes writing at once.
+- **Very long shell commands ask instead of slowing the check.** A shell command over 100,000 characters that runs a SQL write is no longer split into words (that took 22 seconds at a million characters); the hook asks, as for any SQL it can't read.
+- **Documented:** a preview stops matching after about 500 to 1,000 newer previews, even inside the 30 minutes.
 
 ## 0.1.54 (2026-12-27)
 
