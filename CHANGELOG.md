@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+From an adversarial run on 0.1.55; the cases are in `tests/test_0157.py` and [VALIDATION.md](VALIDATION.md).
+
+- **A preview without a table id is no longer trusted where tables have ids.** A preview recorded by a server older than 0.1.52 has no table id, so a table dropped and created again at the same version number looked unchanged. It is now denied ("preview again"); a table id that can't be read now asks.
+- **One preview, one write.** A shell command that runs more than one SQL write is denied, even when it repeats the same previewed write (`<call> && <call>` ran it twice).
+- **Nothing that can wait before a write.** Before a SQL write, a shell command may only run quick setup (`cd`, `export`, variable assignments, `echo`, `printf`, `mkdir`, `cat > file`). `sleep`, scripts, loops, `read` and the like, and a write sent to the background, are denied: they stretched the time between the check and the write.
+- **Tags, masks, row filters and owner are checked again before the write.** These changes make no table version, so a tag, column mask or row filter added after a passing preview went unnoticed. The preview now records a hash of them (no values in the ledger), and the hook reads them again with one `information_schema` query per checked write and denies on any difference. New setting `hook.check_governance` (on by default). Previews from earlier versions are denied once; preview again.
+- **The ledger lock has a time limit.** A process that holds the ledger lock and hangs no longer stalls every preview after it: recording gives up after 10 seconds, with a warning, and that preview's write is denied.
+- **Reading the ledger from the shell is allowed.** `cat`, `tail`, `grep`, `jq` and `wc` on `~/.bricksentry/previews.jsonl` now run; every way of writing it is still denied.
+
 ## 0.1.56 (2026-12-27)
 
 - **SQL run from a file or a pipe is checked.** The hook and the Omnigent policy now read the local file a SQL runner is given (`dbsqlcli -e update.sql`, `< update.sql`, `cat update.sql |`, `databricks api ... --json @req.json`) and check its statements like SQL written in the command; a file with no write runs without a prompt. SQL piped in from another program, printed by a subshell, or in a file that can't be read is treated as SQL bricksentry can't read: the hook asks, and the Omnigent policy denies unless `on_ask: ask` is set. Before, all of these ran unchecked. Found in a stress test.
