@@ -6,11 +6,14 @@ policy response, so the same rules apply to every agent Omnigent runs:
 
 - a write with no matching preview, a preview that blocked, or a preview that no longer holds
   (the table changed, or a table it reads did): ``DENY``;
-- a preview that needs a human, or a call bricksentry can't check: ``ASK``;
+- a preview that needs a human, or a call bricksentry can't check: ``DENY`` by default, or ``ASK``
+  with ``on_ask: ask`` (Omnigent can approve an ``ASK`` without a person, so only use it where a
+  person answers every approval);
 - anything else, a write whose preview passed included: no opinion (``None``). Omnigent treats
   that like ``ALLOW``, but it never overrides another policy's ``ASK`` or ``DENY``.
 
-An error inside the policy is ``ASK``, never a silent allow. Like the hook, this guards against an
+An error inside the policy is treated the same way (``DENY``, or ``ASK`` with ``on_ask: ask``), never a
+silent allow. Like the hook, this guards against an
 agent that drifts, not one set on getting around it: SQL sent through a tool bricksentry doesn't
 recognize, or run from a script the agent wrote, isn't seen.
 
@@ -22,6 +25,7 @@ Agent YAML::
         handler: bricksentry.integrations.omnigent.safe_writes
         factory_params:
           project_dir: /path/to/project   # where bricksentry.yml is
+          # on_ask: ask   # only if a person answers every approval
 
 Omnigent evaluates tool-call policies where the agent runs (the runner) and again on its server
 when a policy asks, so bricksentry, ``bricksentry.yml``, the preview ledger and the Databricks
@@ -184,12 +188,32 @@ def _unmatched_sql(name: str, args: Any) -> str | None:
     return None
 
 
-def safe_writes(project_dir: str | None = None, time_limit_s: float = 45.0,
+ON_ASK = ("deny", "ask")
+_PERSON_NEEDED = ("A person has to review this and run it outside the agent, or run the agent where a person "
+                  "answers every approval and set on_ask: ask.")
+
+
+def safe_writes(project_dir: str | None = None, time_limit_s: float = 45.0, on_ask: str = "deny",
                 _decide: Callable[..., Any] | None = None) -> Callable[[dict[str, Any]], dict[str, Any] | None]:
     """The Omnigent policy factory. ``project_dir`` is the folder with ``bricksentry.yml`` (Omnigent's
-    event has no working directory); ``time_limit_s`` bounds the Databricks calls, as in the hook."""
+    event has no working directory); ``time_limit_s`` bounds the Databricks calls, as in the hook.
+
+    ``on_ask`` says what Omnigent gets when the hook would ask a person (``needs_human``, a statement or
+    script bricksentry can't check, the policy's own errors): ``"deny"`` (the default) or ``"ask"``.
+    Omnigent can approve an ``ASK`` without a person (its "Auto" approval mode did in a live run), and a
+    policy can't tell, so "needs a human" is denied unless you know a person answers every approval."""
+    if on_ask not in ON_ASK:
+        raise ValueError(f"on_ask must be one of {', '.join(ON_ASK)}, not {on_ask!r}")
+
+    def respond(result: dict[str, Any] | None) -> dict[str, Any] | None:
+        if result is not None and result.get("result") == "ASK" and on_ask == "deny":
+            return {"result": "DENY", "reason": f"{result.get('reason') or ''} {_PERSON_NEEDED}".strip()}
+        return result
 
     def evaluate(event: dict[str, Any]) -> dict[str, Any] | None:
+        return respond(_evaluate(event))
+
+    def _evaluate(event: dict[str, Any]) -> dict[str, Any] | None:
         try:
             if not isinstance(event, dict) or event.get("type") != "tool_call":
                 return None
@@ -227,8 +251,8 @@ POLICY_REGISTRY = [
         "kind": "factory",
         "name": "bricksentry: preview SQL writes",
         "description": "A SQL write to a Databricks table runs only after bricksentry previewed that exact "
-                       "statement and the verdict still holds: no preview or a block is denied, needs_human "
-                       "asks. Experimental.",
+                       "statement and the verdict still holds: no preview or a block is denied, and so is "
+                       "needs_human unless on_ask is ask. Experimental.",
         "params_schema": {
             "type": "object",
             "properties": {
@@ -239,6 +263,13 @@ POLICY_REGISTRY = [
                 "time_limit_s": {
                     "type": "number",
                     "description": "Seconds allowed for Databricks calls (default 45)",
+                },
+                "on_ask": {
+                    "type": "string",
+                    "enum": ["deny", "ask"],
+                    "description": "When a person must decide (needs_human, unchecked SQL, errors): deny (default), "
+                                   "or ask, only if a person answers every approval. Omnigent's Auto mode can "
+                                   "approve an ask on its own.",
                 },
             },
             "required": ["project_dir"],

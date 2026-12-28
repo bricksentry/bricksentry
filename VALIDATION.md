@@ -34,6 +34,35 @@ Please share what you see, especially from other clouds, classic compute and big
 - Workspace specifics (warehouse IDs, job IDs, users, internal table names) are left out on purpose.
 - **Reproduce it yourself:** [`scripts/verify_databricks.py`](scripts/verify_databricks.py) runs six of these checks on your own workspace (duplicate keys from a MERGE, the same MERGE done right, money moved between rows, a control change, and expected row counts that don't match and do), then confirms the table it previewed against wasn't changed. It works in one scratch schema it creates and drops, prints no hosts, IDs or emails, and exits 0 when everything passes. Genie Code wrote it and ran it in the 0.1.38 enterprise round (6 of 6 and the production check, about 3 minutes); it's in the repository as it ran, apart from the notebook's `%python` line. Results from other workspaces and clouds are welcome as GitHub issues.
 
+## The Omnigent policy alone, and approval in Auto mode (December 27, 2026)
+
+A second live run of the [Omnigent policy](docs/omnigent.md), by the maintainer: bricksentry 0.1.54 in Omnigent 0.27.0,
+sessions started from Omnigent's web interface in its "Auto" approval mode, the same serverless warehouse and 100-row
+demo table as the run below.
+
+**The policy acting alone.** The session ran in a folder with no `bricksentry.yml`, so the Claude Code plugin hook was
+inactive; previews were made in a separate session. Both answers below carried Omnigent's "Denied by policy
+'bricksentry_safe_writes'" wording or let the write run, so they came from the policy.
+
+| What the agent tried | Result |
+| --- | --- |
+| An `UPDATE` with a fresh `pass` preview | Ran, 1 row |
+| The same `UPDATE`, with its preview made before another write to the table | Denied: "&lt;table&gt; changed since the preview (version 1 -&gt; 3). Preview the statement again before running it." |
+
+**The result that didn't go our way: `needs_human` was approved by no one.** A `DELETE` of 60 of the 100 rows was
+previewed and got `needs_human` (rules `numeric-total-moved`, `row-count-drop`, `row-loss`). When the agent ran the
+statement, the policy returned `ASK` as designed. Omnigent showed "Approved · bricksentry_safe_writes" with the policy's
+reason, no person clicked anything, and the delete ran: 60 rows affected. The agent reported that it saw no approval
+prompt.
+
+So under Omnigent in Auto mode, `needs_human` did not wait for a human, and the same presumably holds for every other
+`ASK` the policy returns (`DROP`, `TRUNCATE`, `ALTER`, `GRANT`, `RESTORE`, SQL it can't parse, scripts, its own errors).
+Which part of Omnigent answered the request isn't confirmed yet, and a policy can't tell which approval mode a session
+is in. The fix: from the next release the policy returns `DENY` wherever a person has to decide, unless `on_ask: ask` is
+set for a setup where a person answers every approval ([docs/omnigent.md](docs/omnigent.md#what-it-decides)). On 0.1.54
+and earlier, run sessions that can write to production in a mode where a person answers every approval, or keep the
+agent read-only.
+
 ## First live run of the Omnigent policy (December 27, 2026)
 
 The experimental [Omnigent policy](docs/omnigent.md) on a real Databricks workspace, run by the maintainer:
