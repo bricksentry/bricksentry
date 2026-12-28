@@ -64,6 +64,7 @@ Settings (all optional), under ``hook:`` in bricksentry.yml::
       check_version: true      # deny when the table changed since the preview
       check_identity: true     # deny a preview from another workspace, ask for another user
       check_sources: true      # deny when a table the statement reads changed since the preview
+      check_governance: true   # deny when the target's tags, masks, row filter or owner changed since
       sql_tools: []            # extra regexes for MCP tool names that run SQL
 
 Checking versions narrows the time between the preview and the write to the moment between
@@ -721,6 +722,11 @@ def decide_statement(sql: str, ctx: Context) -> Decision:
                 return _deny(f"{reason}. Preview the statement again before running it.")
             else:
                 return _ask(f"{reason}: {_why(ctx)}.")
+    if bool(_setting(cfg, "check_governance", True)):
+        problem = _governance_problem(ctx, entry, target)
+        if problem:
+            kind, reason = problem
+            return _deny(reason) if kind == "deny" else _ask(f"{reason}: {_why(ctx)}.")
     if bool(_setting(cfg, "check_sources", True)):
         recorded = entry.get("sources")
         if not isinstance(recorded, dict):
@@ -736,6 +742,30 @@ def decide_statement(sql: str, ctx: Context) -> Decision:
         note += f"; {sources.describe(recorded)}"
     return Decision("context", f"bricksentry: this write matches a preview that got {verdict.upper()} "
                                f"({_summary(entry)}{note}).")
+
+
+def _governance_problem(ctx: Context, entry: dict[str, Any], target: str) -> tuple[str, str] | None:
+    """Did the target's tags, masks, row filter or owner change since the preview? Such changes make no
+    new table version, so the version check can't see them."""
+    if not hasattr(ctx.backend(), "governance"):
+        return None  # a minimal backend
+    ok, now = ctx.call(lambda: ctx.backend().governance(target))
+    if ok and now is None:
+        return None  # an engine without them (DuckDB)
+    if "governance" not in entry:
+        return "deny", (f"this preview was recorded by a bricksentry older than 0.1.57, which didn't note the tags, "
+                        f"masks, row filter and owner of {target}. Preview the statement again")
+    recorded = entry.get("governance")
+    if not isinstance(recorded, dict) or "unreadable" in recorded:
+        return "ask", f"the preview couldn't read the tags, masks, row filter and owner of {target}"
+    if not ok:
+        return "ask", f"couldn't read the tags, masks, row filter and owner of {target} now"
+    change = ledger.governance_change(recorded, ledger.governance_record(now) or {})
+    if change:
+        return "deny", (f"the governance of {target} changed since the preview ({change}). Tags, masks and row "
+                        "filters change what a write may do and make no new table version. Preview the statement "
+                        "again")
+    return None
 
 
 # ---- the hook ------------------------------------------------------------------

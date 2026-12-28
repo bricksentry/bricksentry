@@ -84,6 +84,7 @@ hook:
   check_version: true    # deny when the table changed since the preview
   check_identity: true   # deny a preview from another workspace, ask for another user
   check_sources: true    # deny when a table the statement reads changed since the preview
+  check_governance: true # deny when the target's tags, masks, row filter or owner changed since
   sql_tools: []          # extra regexes for MCP tool names that run SQL
 ```
 

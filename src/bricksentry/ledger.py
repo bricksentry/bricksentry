@@ -251,3 +251,28 @@ def check_target(backend: Any, entry: dict[str, Any], call) -> tuple[str, str] |
             return "deny", f"{target} changed since the preview (version {base} -> {now['version']})"
         return "ok", f"{target} only had maintenance commits since (version {base} -> {now['version']})"
     return None
+
+
+def governance_record(rows: list | None) -> dict[str, Any] | None:
+    """What the ledger keeps of a table's governance: a hash of the rows (tag values, mask and filter
+    functions and the owner stay out of the file) and the names, to say what changed."""
+    if rows is None:
+        return None
+    canon = json.dumps(sorted([list(r) for r in rows]), separators=(",", ":"))
+    return {"hash": hashlib.sha256(canon.encode()).hexdigest(),
+            "names": sorted({f"{k}:{n}" if n else k for k, n, _ in rows if k != "owner"})}
+
+
+def governance_change(recorded: dict[str, Any], now: dict[str, Any]) -> str | None:
+    """None when the governance is the same, else what changed, in words."""
+    if recorded.get("hash") == now.get("hash"):
+        return None
+    before, after = set(recorded.get("names") or []), set(now.get("names") or [])
+    words = {"table_tag": "table tag", "column_tag": "column tag", "mask": "column mask", "row_filter": "row filter"}
+
+    def say(n: str) -> str:
+        kind, _, name = n.partition(":")
+        return f"{words.get(kind, kind)} {name}".strip()
+
+    parts = [f"added {say(n)}" for n in sorted(after - before)] + [f"removed {say(n)}" for n in sorted(before - after)]
+    return ", ".join(parts[:4]) if parts else "a tag value, mask or filter function, or the owner changed"
