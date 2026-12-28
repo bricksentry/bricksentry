@@ -243,7 +243,7 @@ A skill and an instruction are still the agent's choice. The plugin also install
 
 ### The same check for agents run by Omnigent (experimental)
 
-[Omnigent](https://github.com/omnigent-ai/omnigent) runs Claude Code, Codex, Cursor and other agents behind one policy layer. `bricksentry.integrations.omnigent.safe_writes` is that hook as an Omnigent policy: no preview or a `block` is `DENY`, `needs_human` is `ASK`, an error is `ASK`, and a passing preview gives no opinion, so it never loosens another policy. Add it to the agent YAML with the folder that holds `bricksentry.yml`:
+[Omnigent](https://github.com/omnigent-ai/omnigent) runs Claude Code, Codex, Cursor and other agents behind one policy layer. `bricksentry.integrations.omnigent.safe_writes` is that hook as an Omnigent policy: no preview or a `block` is `DENY`, and so are `needs_human` and errors (Omnigent can approve an `ASK` without a person; set `on_ask: ask` only where a person answers every approval). A passing preview gives no opinion, so it never loosens another policy. Add it to the agent YAML with the folder that holds `bricksentry.yml`:
 
 ```yaml
 policies:

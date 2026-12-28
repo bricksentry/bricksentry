@@ -57,9 +57,11 @@ prompt.
 
 So under Omnigent in Auto mode, `needs_human` did not wait for a human, and the same presumably holds for every other
 `ASK` the policy returns (`DROP`, `TRUNCATE`, `ALTER`, `GRANT`, `RESTORE`, SQL it can't parse, scripts, its own errors).
-Which part of Omnigent answered the request isn't confirmed yet. Until a fix ships, [docs/omnigent.md](docs/omnigent.md)
-says to run sessions that can write to production in a mode where a person answers every approval, or to keep the agent
-read-only.
+Which part of Omnigent answered the request isn't confirmed yet, and a policy can't tell which approval mode a session
+is in. The fix: from the next release the policy returns `DENY` wherever a person has to decide, unless `on_ask: ask` is
+set for a setup where a person answers every approval ([docs/omnigent.md](docs/omnigent.md#what-it-decides)). On 0.1.54
+and earlier, run sessions that can write to production in a mode where a person answers every approval, or keep the
+agent read-only.
 
 ## First live run of the Omnigent policy (December 27, 2026)
 

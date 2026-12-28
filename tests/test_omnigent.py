@@ -22,6 +22,17 @@ def policy(backend):
     def decide(event, time_limit_s=10):
         return H.decide(event, load_config=lambda cwd: cfg, make_backend=lambda _c: backend, time_limit_s=time_limit_s)
 
+    return O.safe_writes(project_dir="/tmp/project", on_ask="ask", _decide=decide)
+
+
+@pytest.fixture
+def default_policy(backend):
+    cfg = Config.from_dict({"backend": {"type": "duckdb"}, "sandbox_schema": "sandbox",
+                            "tables": {"sales.orders": {"keys": ["order_id"]}}})
+
+    def decide(event, time_limit_s=10):
+        return H.decide(event, load_config=lambda cwd: cfg, make_backend=lambda _c: backend, time_limit_s=time_limit_s)
+
     return O.safe_writes(project_dir="/tmp/project", _decide=decide)
 
 
@@ -82,10 +93,15 @@ def test_an_error_asks_never_allows():
     def broken(event, time_limit_s=10):
         raise RuntimeError("warehouse asleep")
 
-    r = O.safe_writes(project_dir="/tmp/project", _decide=broken)(call("mcp__databricks__execute_sql", statement=SQL))
+    r = O.safe_writes(project_dir="/tmp/project", on_ask="ask", _decide=broken)(
+        call("mcp__databricks__execute_sql", statement=SQL))
     assert r["result"] == "ASK" and "warehouse asleep" in r["reason"]
     # a malformed event is not an error that allows either
-    assert O.safe_writes(_decide=broken)({"type": "tool_call", "data": None, "target": "x"})["result"] == "ASK"
+    assert O.safe_writes(on_ask="ask", _decide=broken)(
+        {"type": "tool_call", "data": None, "target": "x"})["result"] == "ASK"
+    # by default an error is denied
+    r = O.safe_writes(project_dir="/tmp/project", _decide=broken)(call("mcp__databricks__execute_sql", statement=SQL))
+    assert r["result"] == "DENY" and "warehouse asleep" in r["reason"] and "person" in r["reason"]
 
 
 def test_omnigent_file_tools_guard_the_ledger_and_config(policy, tmp_path, monkeypatch):
@@ -243,3 +259,32 @@ def test_write_tools_cover_omnigent():
     missing = (safety.NATIVE_WRITE_TOOLS | safety.CODEX_NATIVE_WRITE_TOOLS | safety.ACP_FS_WRITE_TOOLS
                | {"sys_os_write", "sys_os_edit"}) - O.FILE_WRITE_TOOLS
     assert not missing
+
+
+# ---- on_ask: Omnigent can approve an ASK without a person, so the default denies (0.1.55) ----
+
+def test_needs_human_is_denied_by_default(default_policy):
+    previewed("needs_human")
+    r = default_policy(call("mcp__databricks__execute_sql", statement=SQL))
+    assert r["result"] == "DENY" and "person" in r["reason"] and "on_ask" in r["reason"]
+
+
+def test_every_ask_case_is_denied_by_default(default_policy):
+    assert default_policy(call("sys_terminal_send", terminal="sql", session="s1", text=SQL))["result"] == "DENY"
+    assert default_policy(call("execute_code", code=f"cursor.execute('{SQL}')"))["result"] == "DENY"
+
+
+def test_on_ask_keeps_deny_and_pass_unchanged(default_policy):
+    assert default_policy(call("mcp__databricks__execute_sql", statement=SQL))["result"] == "DENY"
+    previewed("pass")
+    assert default_policy(call("mcp__databricks__execute_sql", statement=SQL)) is None
+
+
+def test_on_ask_must_be_known():
+    with pytest.raises(ValueError, match="on_ask"):
+        O.safe_writes(on_ask="allow")
+
+
+def test_registry_offers_on_ask():
+    props = O.POLICY_REGISTRY[0]["params_schema"]["properties"]
+    assert props["on_ask"]["enum"] == ["deny", "ask"]
