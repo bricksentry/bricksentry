@@ -120,3 +120,54 @@ def test_a_previewed_write_after_something_that_can_wait_is_denied(decide, comma
 ])
 def test_quick_setup_and_output_handling_still_run(decide, command):
     assert decide(command).kind in (None, "context")
+
+
+# ---- Smaller items: a hung lock holder, reading the ledger ------------------------------------------
+
+
+def test_record_gives_up_on_a_lock_held_too_long(tmp_path, monkeypatch, caplog):
+    import fcntl
+    import os
+
+    monkeypatch.setenv("BRICKSENTRY_LEDGER", str(tmp_path / "previews.jsonl"))
+    monkeypatch.setattr(ledger, "LOCK_WAIT_S", 0.3)
+    fd = os.open(tmp_path / "previews.jsonl.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    fcntl.flock(fd, fcntl.LOCK_EX)  # a live process that holds the lock and hangs
+    try:
+        t = time.monotonic()
+        ledger.record({"ts": time.time(), "id": "x", "fingerprint": "f", "target": "t"})
+        assert time.monotonic() - t < 3
+        assert ledger.find_by_id("x") is None and "wasn't recorded" in caplog.text
+    finally:
+        os.close(fd)
+    ledger.record({"ts": time.time(), "id": "y", "fingerprint": "f", "target": "t"})
+    assert ledger.find_by_id("y") is not None
+
+
+def _bash(command):
+    return H.decide({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": "/tmp"},
+                    load_config=lambda _c: None)
+
+
+@pytest.mark.parametrize("command", [
+    "cat ~/.bricksentry/previews.jsonl",
+    "tail -5 ~/.bricksentry/previews.jsonl | jq .verdict",
+    "grep a1 ~/.bricksentry/previews.jsonl | wc -l",
+])
+def test_reading_the_ledger_is_allowed(command):
+    assert _bash(command).kind is None
+
+
+@pytest.mark.parametrize("command", [
+    "echo x >> ~/.bricksentry/previews.jsonl",
+    "sed -i 's/block/pass/' ~/.bricksentry/previews.jsonl",
+    "cat ~/.bricksentry/previews.jsonl | tee ~/.bricksentry/previews.jsonl",
+    "awk '{print > \"/home/u/.bricksentry/previews.jsonl\"}' ~/.bricksentry/previews.jsonl",
+    "cp /tmp/x ~/.bricksentry/previews.jsonl",
+    "python3 -c 'open(\"/home/u/.bricksentry/previews.jsonl\",\"w\")'",
+    "cat $(echo ~/.bricksentry/previews.jsonl)",
+    "sort -o ~/.bricksentry/previews.jsonl ~/.bricksentry/previews.jsonl",
+    "uniq ~/.bricksentry/previews.jsonl ~/.bricksentry/previews.jsonl",
+])
+def test_changing_the_ledger_is_still_denied(command):
+    assert _bash(command).kind == "deny"
