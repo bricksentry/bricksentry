@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.57 (2026-12-27)
 
 From an adversarial run on 0.1.55; the cases are in `tests/test_0157.py` and [VALIDATION.md](VALIDATION.md).
 
