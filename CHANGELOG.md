@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Behavior change: the Omnigent policy (experimental) denies when a person has to decide.** A preview that got `needs_human`, SQL or a script bricksentry can't check, and the policy's own errors now return `DENY` instead of `ASK`. In a live run, Omnigent's "Auto" approval mode approved a `needs_human` delete with no one clicking anything, and a policy can't tell which mode a session is in. New factory parameter `on_ask: ask` restores the old behaviour for setups where a person answers every approval. See [docs/omnigent.md](docs/omnigent.md#what-it-decides).
+
 ## 0.1.54 (2026-12-27)
 
 - **Omnigent policy (experimental) covers more tools.** The policy now reads every Omnigent tool family that can run a command or write a file: the session watcher, terminal input, Codex `apply_patch`, the ACP file write used by goose and qwen, Hermes and Goose file and code tools, and the single-edit form of `sys_os_edit`. Tests now fail if Omnigent's tool lists change without the policy following. The full list is in [docs/omnigent.md](docs/omnigent.md#which-tools-it-reads).

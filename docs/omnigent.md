@@ -11,17 +11,16 @@ Experimental: written against Omnigent `main` at commit 6a35112 (December 2026).
 | Not a tool call, or no SQL write in it | no opinion (`None`) |
 | A SQL write with no matching preview in the last 30 minutes | `DENY` |
 | A preview that got `block`, or the table (or a table the statement reads) changed since | `DENY` |
-| A preview that got `needs_human`, or one bricksentry can't confirm | `ASK` |
+| A preview that got `needs_human`, or a statement or script bricksentry can't check | `DENY` by default; `ASK` with `on_ask: ask` |
 | A preview that got `pass` or `warn` and still holds | no opinion (`None`) |
 | An edit to `bricksentry.yml` or the preview ledger | `DENY` |
-| Any error inside the policy | `ASK` |
+| Any error inside the policy | `DENY` by default; `ASK` with `on_ask: ask` |
 
-Omnigent combines policies in order: any `DENY` wins, then any `ASK`, otherwise the call runs. A policy that has no opinion counts as allowing, but it never overrides another policy's `ASK` or `DENY`, so bricksentry never loosens your other policies. An exception that escaped a policy would be a `DENY` in Omnigent; this one catches its own errors and asks instead.
+Omnigent combines policies in order: any `DENY` wins, then any `ASK`, otherwise the call runs. A policy that has no opinion counts as allowing, but it never overrides another policy's `ASK` or `DENY`, so bricksentry never loosens your other policies. An exception that escaped a policy would be a `DENY` in Omnigent; this one catches its own errors and answers as for `needs_human`.
 
-**Warning: in Omnigent, `ASK` doesn't guarantee a person.** In a live run on Omnigent 0.27.0 with a session in "Auto" approval mode, a `DELETE` whose preview got `needs_human` was approved with no one clicking anything, and it ran (see [VALIDATION.md](../VALIDATION.md)). Omnigent holds a tool-call `ASK` until its approval request is answered, but the answer can come from a surface other than a person, and a policy can't mark an `ASK` as needing a person or tell which approval mode a session is in. Until bricksentry has its own setting for this, treat every `ASK` in the table above as something Omnigent may approve on its own:
+**Why `needs_human` is denied by default.** In Omnigent, `ASK` doesn't guarantee a person. In a live run on Omnigent 0.27.0 with a session in "Auto" approval mode, a `DELETE` whose preview got `needs_human` was approved with no one clicking anything, and it ran (see [VALIDATION.md](../VALIDATION.md)). Omnigent holds a tool-call `ASK` until its approval request is answered, but the answer can come from a surface other than a person, and a policy can't mark an `ASK` as needing a person or tell which approval mode a session is in. So the policy denies whenever a person has to decide, and the reason tells the agent to hand the write to a person.
 
-- Run sessions that can write to production tables in a mode where a person answers every approval, not "Auto", and not unattended, scheduled or automation runs.
-- Or give the agent a read-only identity and let a person or a job run the write (see the README, "Agents can't write to production").
+Set `on_ask: ask` only if a person answers every approval in your setup: not "Auto" mode, and not unattended, scheduled or automation runs. In 0.1.54 and earlier the policy always asked: on those versions, run sessions that can write to production where a person answers every approval, or give the agent a read-only identity and let a person or a job run the write (see the README, "Agents can't write to production").
 
 The verdict text that the Claude Code hook adds as context on a passing write has no place in an Omnigent response, so it isn't passed on.
 
@@ -41,6 +40,7 @@ policies:
     factory_params:
       project_dir: /path/to/project
       # time_limit_s: 45   # seconds allowed for Databricks calls
+      # on_ask: ask        # only if a person answers every approval (default: deny)
 ```
 
 4. Optional: list it in Omnigent's policy picker, and allow it for uploaded agent bundles, by adding the module to the server config:
@@ -94,4 +94,6 @@ Like the Claude Code hook, this guards against an agent that drifts, not one set
 
 In the session for result 3, the bricksentry Claude Code plugin hook was also active, and it was that hook, not this policy, that blocked the second `UPDATE`. Results 1 and 2 are this policy's own denials.
 
-Not run yet: this policy acting alone on Databricks, with an agent that has no bricksentry hook of its own; agent harnesses other than the one above (Codex, Genie and the rest); Omnigent's server-side re-check when a policy asks; and any `needs_human` case.
+**Second live run (December 27, 2026), same setup, sessions in Omnigent's "Auto" approval mode.** With the Claude Code plugin hook inactive, the policy alone let an `UPDATE` with a fresh `pass` preview run and denied the same `UPDATE` once the table had changed since its preview. A `DELETE` whose preview got `needs_human` was approved with no person answering, and it ran; that is why `on_ask` now defaults to `deny`. Details in [VALIDATION.md](../VALIDATION.md#the-omnigent-policy-alone-and-approval-in-auto-mode-december-27-2026).
+
+Not run yet: agent harnesses other than the one above (Codex, Genie and the rest), and the `on_ask: deny` default in a live session.
