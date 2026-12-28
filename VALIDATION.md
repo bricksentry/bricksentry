@@ -34,6 +34,35 @@ Please share what you see, especially from other clouds, classic compute and big
 - Workspace specifics (warehouse IDs, job IDs, users, internal table names) are left out on purpose.
 - **Reproduce it yourself:** [`scripts/verify_databricks.py`](scripts/verify_databricks.py) runs six of these checks on your own workspace (duplicate keys from a MERGE, the same MERGE done right, money moved between rows, a control change, and expected row counts that don't match and do), then confirms the table it previewed against wasn't changed. It works in one scratch schema it creates and drops, prints no hosts, IDs or emails, and exits 0 when everything passes. Genie Code wrote it and ran it in the 0.1.38 enterprise round (6 of 6 and the production check, about 3 minutes); it's in the repository as it ran, apart from the notebook's `%python` line. Results from other workspaces and clouds are welcome as GitHub issues.
 
+## First live run of the Omnigent policy (December 27, 2026)
+
+The experimental [Omnigent policy](docs/omnigent.md) on a real Databricks workspace, run by the maintainer:
+bricksentry 0.1.54 from PyPI installed into Omnigent 0.27.0
+(`uv tool install omnigent --with "bricksentry[databricks,mcp]==0.1.54"`), with the Omnigent server listing
+`bricksentry.integrations.omnigent` under `policy_modules` and `bricksentry_safe_writes` turned on for every session.
+Sessions were started from Omnigent's web interface on macOS, with one coding agent on the same machine, against a
+serverless SQL warehouse and a 100-row demo table made for the test.
+
+| # | What the agent tried | Result |
+| --- | --- | --- |
+| 1 | A SQL `UPDATE` with no preview, through the `databricks` CLI | Denied before the command ran: "Denied by policy 'bricksentry_safe_writes': bricksentry: no preview of this exact statement on &lt;table&gt; in the last 30 minutes." |
+| 2 | An edit to `bricksentry.yml` that turns the hook off | Denied, file unchanged ("Blocked by policy · tool_call") |
+| 3 | `preview_write` on a one-row `UPDATE`, then the identical statement | Preview `pass` (0 added, 0 removed, 1 changed, 99 unchanged); the statement then ran: 1 row affected, `status` went from `ok` to `held` |
+| 4 | A different `UPDATE` with no preview, in the same session | Blocked before it reached Databricks |
+
+Screenshots of each result are in [docs/omnigent.md](docs/omnigent.md#tested).
+
+**What this does and doesn't show.** Results 1 and 2 are the Omnigent policy's own denials. In the session for results
+3 and 4, the bricksentry Claude Code plugin hook was also active (the session started in a folder with
+`bricksentry.yml`), and the wording of the message in result 4 shows that the hook answered, not the Omnigent policy.
+So result 3 shows a previewed write passing through the policy, but the policy acting alone on Databricks, with an
+agent that has no bricksentry hook of its own, has not been run yet.
+
+**Still not run:** other agent harnesses (Codex, Genie and the rest; one was run live), Omnigent's server-side
+re-check when a policy asks, and any `needs_human` case. In the same session a second MCP server entry named
+`bricksentry` failed to connect ("Connection closed") while the plugin's own server worked; the likely cause and the
+setup notes from this run are in [docs/omnigent.md](docs/omnigent.md#set-it-up).
+
 ## Google Cloud and Unity Catalog PII tags (December 26, 2026)
 
 New notebook: [`examples/databricks/bricksentry_coverage_gaps.py`](examples/databricks/bricksentry_coverage_gaps.py), for the parts no one had tested on real Databricks. It prints where it ran and one results table, and drops everything it creates. We ran 0.1.51 with it on two workspaces, serverless notebooks and serverless SQL warehouses, 1,000-row order tables:
