@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **The preview ledger is safe with several writers.** Appends and the compaction that trims the ledger now hold a lock on `<ledger>.lock`, and each compaction writes its own temporary file. Before, a compaction could drop a preview another process had just recorded. Found in a stress test with 8 processes writing at once.
+- **Very long shell commands ask instead of slowing the check.** A shell command over 100,000 characters that runs a SQL write is no longer split into words (that took 22 seconds at a million characters); the hook asks, as for any SQL it can't read.
+- **Documented:** a preview stops matching after about 500 to 1,000 newer previews, even inside the 30 minutes.
+
 ## 0.1.54 (2026-12-27)
 
 - **Omnigent policy (experimental) covers more tools.** The policy now reads every Omnigent tool family that can run a command or write a file: the session watcher, terminal input, Codex `apply_patch`, the ACP file write used by goose and qwen, Hermes and Goose file and code tools, and the single-edit form of `sys_os_edit`. Tests now fail if Omnigent's tool lists change without the policy following. The full list is in [docs/omnigent.md](docs/omnigent.md#which-tools-it-reads).

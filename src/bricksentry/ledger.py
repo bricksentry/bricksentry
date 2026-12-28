@@ -21,8 +21,18 @@ import json
 import os
 import re
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
+try:
+    import msvcrt
+except ImportError:
+    msvcrt = None  # type: ignore[assignment]
 
 PLACEHOLDER = "{{target}}"
 KEEP = 500  # entries kept when the file is compacted
@@ -81,33 +91,66 @@ def fingerprint(sql: str, target: str | None = None, dialect: str = "databricks"
     return hashlib.sha256(canon.encode()).hexdigest()
 
 
+@contextmanager
+def _locked(p: Path):
+    """Hold an exclusive lock on ``<ledger>.lock`` (shared by every process), so a compaction can't drop
+    a line another process appends while it rewrites the file."""
+    lock = p.with_name(p.name + ".lock")
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        if fcntl is not None:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        elif msvcrt is not None:  # pragma: no cover - Windows
+            while True:
+                try:
+                    msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+                    break
+                except OSError:
+                    time.sleep(0.01)
+        yield
+    finally:
+        try:
+            if fcntl is not None:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            elif msvcrt is not None:  # pragma: no cover - Windows
+                os.lseek(fd, 0, 0)
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        finally:
+            os.close(fd)
+
+
 def record(entry: dict[str, Any]) -> None:
     """Append one preview. Never raises: a ledger problem must not fail a preview."""
     try:
         p = path()
         p.parent.mkdir(parents=True, exist_ok=True)
         line = json.dumps(entry, default=str, sort_keys=True) + "\n"
-        fd = os.open(p, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-        try:
-            os.write(fd, line.encode())
-        finally:
-            os.close(fd)
-        _maybe_compact(p)
+        with _locked(p):
+            fd = os.open(p, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+            try:
+                os.write(fd, line.encode())
+            finally:
+                os.close(fd)
+            _maybe_compact(p)
     except Exception:
         pass
 
 
 def _maybe_compact(p: Path) -> None:
+    """Keep the newest ``KEEP`` lines once the file passes ``_COMPACT_AT``. Called with the lock held."""
     try:
         lines = p.read_text().splitlines()
     except Exception:
         return
     if len(lines) <= _COMPACT_AT:
         return
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text("\n".join(lines[-KEEP:]) + "\n")
-    os.chmod(tmp, 0o600)
-    os.replace(tmp, p)
+    tmp = p.with_name(f"{p.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_text("\n".join(lines[-KEEP:]) + "\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, p)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def entries() -> list[dict[str, Any]]:

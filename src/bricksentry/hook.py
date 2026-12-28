@@ -227,10 +227,17 @@ def _heredocs(command: str) -> tuple[str, dict[str, str]]:
     return _HEREDOC.sub(keep, command), files
 
 
+# Above this many characters a shell command that runs a SQL write isn't split into words (Python's
+# shlex slows down sharply on very long input); it asks instead. Real commands are far shorter.
+MAX_SHELL_CHARS = 100_000
+
+
 def sql_from_bash(command: str) -> tuple[list[str], bool]:
     """(statements found, whether the command seems to run a write we couldn't extract)."""
     if not (_RUNNER.search(command) and _SQL_WRITE_ANYWHERE.search(command)):
         return [], False
+    if len(command) > MAX_SHELL_CHARS:
+        return [], True
     found: list[str] = []
     command, files = _heredocs(command)
     try:
