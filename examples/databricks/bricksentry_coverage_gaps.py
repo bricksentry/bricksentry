@@ -18,7 +18,7 @@
 
 # COMMAND ----------
 
-# MAGIC %pip install --quiet "bricksentry[databricks]==0.1.54"
+# MAGIC %pip install --quiet "bricksentry[databricks]==0.1.55"
 
 # COMMAND ----------
 
