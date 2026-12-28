@@ -72,7 +72,7 @@ The argument names for Hermes, Goose and opencode file tools come from those age
 
 If Omnigent can't reach its policy check in time (Claude Code's hook waits about 9 minutes), it falls back to asking Claude Code, which Auto mode may approve. Set `OMNIGENT_POLICY_UNAVAILABLE_ACTION=deny` where Omnigent runs to deny instead.
 
-Like the Claude Code hook, this guards against an agent that drifts, not one set on getting around it. SQL sent through a tool bricksentry doesn't recognize, or run from a script the agent wrote, isn't seen. Version checks narrow the gap between the preview and the write; they don't make the two one transaction. For agents that must never write to production, give them a read-only identity and let a person or a job run the write (see the README, "Agents can't write to production").
+Like the Claude Code hook, this guards against an agent that drifts, not one set on getting around it. SQL sent through a tool bricksentry doesn't recognize, or run from a script the agent wrote, isn't seen. A command typed into a terminal over several `sys_terminal_send` calls isn't seen as one statement (text typed without Enter is treated as a person's decision, so it's denied by default), and an agent that drives the Databricks SQL editor through a browser isn't seen at all. Version checks narrow the gap between the preview and the write; they don't make the two one transaction. For agents that must never write to production, give them a read-only identity and let a person or a job run the write (see the README, "Agents can't write to production").
 
 ## Tested
 
@@ -98,4 +98,18 @@ In the session for result 3, the bricksentry Claude Code plugin hook was also ac
 
 **Second live run (December 27, 2026), same setup, sessions in Omnigent's "Auto" approval mode.** With the Claude Code plugin hook inactive, the policy alone let an `UPDATE` with a fresh `pass` preview run and denied the same `UPDATE` once the table had changed since its preview. A `DELETE` whose preview got `needs_human` was approved with no person answering, and it ran; that is why `on_ask` now defaults to `deny`. Details in [VALIDATION.md](../VALIDATION.md#the-omnigent-policy-alone-and-approval-in-auto-mode-december-27-2026).
 
-Not run yet: agent harnesses other than the one above (Codex, Genie and the rest), and the `on_ask: deny` default in a live session.
+**Third live run (December 27, 2026), after the fix, 0.1.55** in Omnigent 0.27.0, with only the policy deciding. Details in [VALIDATION.md](../VALIDATION.md#the-omnigent-policy-on-0155-auto-mode-codex-and-the-terminal-december-27-2026).
+
+- Auto mode, the same session that approved the `needs_human` delete on 0.1.54: a `needs_human` `DELETE` and a `TRUNCATE TABLE` were both denied, and an `UPDATE` with a fresh `pass` preview ran.
+- Codex: an `UPDATE` with no preview through Codex's shell and an `apply_patch` edit of `bricksentry.yml` were both blocked. An `UPDATE` with a fresh `pass` preview passed the policy but failed at the Databricks sign-in inside Codex's sandbox, so the write didn't complete.
+- `sys_terminal_send` (the agent saw it as `mcp__omnigent__sys_terminal_send`): an `UPDATE` with no preview was denied.
+
+On 0.1.54 in Manual mode, which is what `on_ask: ask` gives: a `block` verdict was denied, a shell append to the preview ledger was denied, and `TRUNCATE` and a `needs_human` `DELETE` each showed Omnigent's approval card and waited; rejecting stopped the write.
+
+![A block verdict, denied by the policy](images/omnigent/5-block-verdict-denied.png)
+
+![The approval card for a needs_human preview, with on_ask: ask behaviour](images/omnigent/6-needs-human-approval-card.png)
+
+![The approval card for TRUNCATE](images/omnigent/7-truncate-approval-card.png)
+
+Not run live yet: a write through a Databricks SQL MCP tool (none was connected), Genie and the other agents Omnigent runs, and `on_ask: ask` in Manual mode on 0.1.55.

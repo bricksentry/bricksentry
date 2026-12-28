@@ -288,3 +288,26 @@ def test_on_ask_must_be_known():
 def test_registry_offers_on_ask():
     props = O.POLICY_REGISTRY[0]["params_schema"]["properties"]
     assert props["on_ask"]["enum"] == ["deny", "ask"]
+
+
+# ---- Omnigent's own tools under their MCP names (0.1.56) ----
+
+@pytest.mark.parametrize("prefix", ["mcp__omnigent__", "omnigent__"])
+def test_omnigent_tools_under_their_mcp_names(default_policy, prefix):
+    led = str(ledger.path())
+    assert default_policy(call(prefix + "sys_terminal_send", terminal="bash", session="s1",
+                               text=SHELL_WRITE))["result"] == "DENY"
+    assert default_policy(call(prefix + "sys_os_shell", command=SHELL_WRITE))["result"] == "DENY"
+    assert default_policy(call(prefix + "sys_watch_set", command=SHELL_WRITE))["result"] == "DENY"
+    assert default_policy(call(prefix + "sys_os_write", path=led, content="{}"))["result"] == "DENY"
+    assert default_policy(call(prefix + "sys_os_edit", path="/tmp/project/bricksentry.yml",
+                               oldText="a", newText="b"))["result"] == "DENY"
+    assert default_policy(call(prefix + "sys_os_read", path="README.md")) is None
+
+
+def test_terminal_launch_with_a_command_is_checked(default_policy):
+    assert default_policy(call("sys_terminal_launch", terminal="bash", session="s1",
+                               command=SHELL_WRITE))["result"] == "DENY"
+    assert default_policy(call("mcp__omnigent__sys_terminal_launch", terminal="bash", session="s1",
+                               command=SHELL_WRITE))["result"] == "DENY"
+    assert default_policy(call("sys_terminal_launch", terminal="bash", session="s1")) is None
