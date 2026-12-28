@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Omnigent policy (experimental) covers more tools.** The policy now reads every Omnigent tool family that can run a command or write a file: the session watcher, terminal input, Codex `apply_patch`, the ACP file write used by goose and qwen, Hermes and Goose file and code tools, and the single-edit form of `sys_os_edit`. Tests now fail if Omnigent's tool lists change without the policy following. The full list is in [docs/omnigent.md](docs/omnigent.md#which-tools-it-reads).
+
 ## 0.1.53 (2026-12-27)
 
 - **Omnigent policy (experimental).** `bricksentry.integrations.omnigent.safe_writes` applies the Claude Code hook's check to agents run by [Omnigent](https://github.com/omnigent-ai/omnigent): a SQL write with no preview or a blocked one is denied, `needs_human` asks, errors ask. Maps Omnigent's shell and file tools (`sys_os_shell`, `sys_os_write`, `sys_os_edit`) and both MCP name forms. `POLICY_REGISTRY` lets an Omnigent server list it. No new dependency. Setup in [docs/omnigent.md](docs/omnigent.md).
