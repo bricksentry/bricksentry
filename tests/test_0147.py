@@ -167,10 +167,14 @@ def test_undrop_and_reorg_ask(sql):
 # ---- 9. documented limits: the hook can't see these (identity permissions are the guarantee) ----
 
 
+@pytest.mark.parametrize("cmd", ["dbsqlcli -e \"$(cat q.sql)\"", "echo VVBEQVRF | base64 -d | dbsqlcli"])
+def test_sql_from_a_subshell_or_a_pipe_now_asks(cmd):
+    # Were documented limits up to 0.1.55: the hook couldn't see this SQL and let it run.
+    assert run(ev("Bash", command=cmd)) == "ask"
+
+
 @pytest.mark.parametrize("cmd", [
     "dbsqlcli -e \"UPD\"\"ATE sales.orders SET status='x'\"",     # a word split by the shell
-    "dbsqlcli -e \"$(cat q.sql)\"",                               # SQL from a file
-    "echo VVBEQVRF | base64 -d | dbsqlcli",                       # encoded SQL
     "curl -X POST $HOST/api/2.0/sql/statements -d '{\"statement\": \"DELETE FROM sales.orders\"}'",
     "python -c \"spark.sql('DELETE FROM sales.orders')\"",
 ])

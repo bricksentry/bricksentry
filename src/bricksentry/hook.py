@@ -232,37 +232,200 @@ def _heredocs(command: str) -> tuple[str, dict[str, str]]:
 MAX_SHELL_CHARS = 100_000
 
 
-def sql_from_bash(command: str) -> tuple[list[str], bool]:
-    """(statements found, whether the command seems to run a write we couldn't extract)."""
-    if not (_RUNNER.search(command) and _SQL_WRITE_ANYWHERE.search(command)):
+_FILE_FLAGS = {"-f", "--file"}
+_STDIN = {"-", "/dev/stdin"}
+_SEPARATORS = {";", "&&", "||", "&", "(", ")", "\n"}
+_RUNNER_NAMES = {"databricks", "dbsqlcli", "dbsql"}
+_UNKNOWN = object()  # SQL the hook can't see: a pipe from a program, a missing or unreadable file
+
+
+def _writes(text: str) -> bool:
+    try:
+        return bool(_SQL_WRITE_ANYWHERE.search(_masked(_clean(text))[0]))
+    except Exception:  # unreadable (an unclosed quote): let decide_statement ask
+        return True
+
+
+def _names_file(val: str) -> bool:
+    """A value of ``-e`` that is a file name (``update.sql``, ``./x``, ``$F``) rather than SQL."""
+    return val not in _STDIN and not re.search(r"\s", val) and bool(re.search(r"[./~$`]", val))
+
+
+def _read_file(path: str, cwd: str | None, files: dict[str, str], moved: bool) -> Any:
+    """The text of a local file a command hands to a SQL runner, _UNKNOWN if it can't be read, or
+    None if there is no such file."""
+    if path in files:
+        return files[path]
+    if "$" in path or "`" in path:
+        return _UNKNOWN
+    path = os.path.expanduser(path)
+    if not os.path.isabs(path):
+        if cwd is None or moved:  # no folder to resolve it against, or the command changed folder
+            return _UNKNOWN
+        path = os.path.join(cwd, path)
+    if not os.path.lexists(path):
+        return None
+    try:
+        if not os.path.isfile(path) or os.path.getsize(path) > MAX_SHELL_CHARS:
+            return _UNKNOWN
+        with open(path, encoding="utf-8") as f:
+            return f.read(MAX_SHELL_CHARS + 1)
+    except (OSError, UnicodeDecodeError):
+        return _UNKNOWN
+
+
+def _stages(command: str) -> list[list[list[str]]]:
+    """The command as pipelines, each a list of stages (lists of words and redirections)."""
+    lex = shlex.shlex(command, posix=True, punctuation_chars="();<>|&\n")  # a newline separates commands
+    lex.whitespace = " \t\r"
+    lex.whitespace_split = True
+    pipelines: list[list[list[str]]] = [[[]]]
+    for tok in lex:
+        if tok in _SEPARATORS:
+            pipelines.append([[]])
+        elif tok in ("|", "|&"):
+            pipelines[-1].append([])
+        else:
+            pipelines[-1][-1].append(tok)
+    return [[st for st in p if st] for p in pipelines if any(p)]
+
+
+def _stdout_of(stage: list[str], cwd: str | None, files: dict[str, str], moved: bool) -> Any:
+    """What a stage before a pipe prints, when that can be known (cat of files, echo, printf)."""
+    if not stage:
+        return _UNKNOWN
+    name, args = os.path.basename(stage[0]), stage[1:]
+    if name == "cat" and args and not any(a.startswith("-") and a != "-" for a in args):
+        parts = [_read_file(a, cwd, files, moved) for a in args]
+        if any(p is None or p is _UNKNOWN for p in parts):
+            return _UNKNOWN
+        return "\n".join(parts)
+    if name in ("echo", "printf") and not any(a in ("<", "<<", "<<<", "$(") for a in args):
+        words = [a for a in args if a not in ("-n", "-e", "-E")]
+        return " ".join(words)
+    return _UNKNOWN
+
+
+def _stdin_text(stdin: tuple | None, before: list[str] | None, cwd: str | None, files: dict[str, str],
+                moved: bool) -> Any:
+    """What a runner reads on its input: a ``<`` file, the stage piped into it, or nothing."""
+    if stdin is not None:
+        if stdin[0] == "file":
+            text = _read_file(stdin[1], cwd, files, moved)
+            return _UNKNOWN if text is None else text
+        return _UNKNOWN
+    if before is not None:
+        return _stdout_of(before, cwd, files, moved)
+    return None  # nothing piped in: the runner reads an empty input
+
+
+def sql_from_bash(command: str, cwd: str | None = None) -> tuple[list[str], bool]:
+    """(statements found, whether the command seems to run SQL we couldn't read).
+
+    Besides SQL written into the command (``-e "..."``, ``--json '{...}'``), this reads SQL a runner
+    takes from a local file (``dbsqlcli -e file.sql``, ``< file.sql``, ``cat file.sql |``,
+    ``--json @file``). SQL piped in from another program can't be read, so it counts as unread."""
+    if not _RUNNER.search(command):
         return [], False
+    inline_write = bool(_SQL_WRITE_ANYWHERE.search(command))
     if len(command) > MAX_SHELL_CHARS:
         return [], True
     found: list[str] = []
+    unknown = False
     command, files = _heredocs(command)
     try:
-        tokens = shlex.split(command)
+        pipelines = _stages(command)
     except ValueError:
         return [], True
-    for i, tok in enumerate(tokens):
-        val = None
-        if tok in _SQL_FLAGS and i + 1 < len(tokens):
-            val = tokens[i + 1]
-        elif "=" in tok and tok.split("=", 1)[0] in _SQL_FLAGS:
-            val = tok.split("=", 1)[1]
-        elif tok == "--json" and i + 1 < len(tokens):
-            raw = tokens[i + 1]
-            if raw.startswith("@"):
-                raw = files.get(raw[1:], "")
-            try:
-                body = json.loads(raw)
-                if isinstance(body, dict) and isinstance(body.get("statement"), str):
-                    val = body["statement"]
-            except Exception:
-                pass
-        if val and _looks_like_sql(val):
-            found.append(val)
-    return found, not found
+
+    def take(text: Any) -> None:
+        nonlocal unknown
+        if text is _UNKNOWN:
+            unknown = True
+        elif isinstance(text, str) and _writes(text):
+            found.append(text)
+
+    def take_json(raw: Any) -> None:
+        nonlocal unknown
+        if raw is _UNKNOWN:
+            unknown = True
+            return
+        try:
+            body = json.loads(raw)
+        except Exception:
+            return
+        if isinstance(body, dict) and isinstance(body.get("statement"), str):
+            take(body["statement"])
+
+    moved = False
+    for pipeline in pipelines:
+        for n, stage in enumerate(pipeline):
+            words, stdin, i = [], None, 0
+            while i < len(stage):
+                tok = stage[i]
+                if tok == "<" and i + 1 < len(stage):
+                    stdin = ("file", stage[i + 1])
+                    i += 2
+                    continue
+                if tok in ("<<", "<<-", "<<<"):
+                    stdin = ("unknown", None)
+                    i += 2
+                    continue
+                if tok in (">", ">>", ">&", "&>") and i + 1 < len(stage):
+                    i += 2
+                    continue
+                words.append(tok)
+                i += 1
+            if words and os.path.basename(words[0]) in ("cd", "pushd", "popd"):
+                moved = True
+                continue
+            at = next((k for k, w in enumerate(words) if os.path.basename(w) in _RUNNER_NAMES), None)
+            if at is None:
+                continue
+            before = pipeline[n - 1] if n > 0 else None
+            args = words[at + 1:]
+            is_dbsqlcli = os.path.basename(words[at]) == "dbsqlcli"
+            executes = False
+            for k, tok in enumerate(args):
+                flag, val = tok, args[k + 1] if k + 1 < len(args) else None
+                if "=" in tok and tok.split("=", 1)[0] in _SQL_FLAGS | _FILE_FLAGS | {"--json"}:
+                    flag, val = tok.split("=", 1)
+                if val is None:
+                    continue
+                if flag in _SQL_FLAGS:
+                    executes = True
+                    if _names_file(val):  # dbsqlcli runs a file when the value names one
+                        text = _read_file(val, cwd, files, moved)
+                        if text is None and (val.endswith(".sql") or "/" in val or moved or cwd is None):
+                            text = _UNKNOWN
+                        take(text)
+                    elif _looks_like_sql(val):
+                        if inline_write:
+                            found.append(val)
+                    elif val in _STDIN:
+                        take(_stdin_text(stdin, before, cwd, files, moved))
+                    elif "$(" in val or "`" in val:  # SQL a subshell prints: can't be read here
+                        unknown = True
+                elif flag in _FILE_FLAGS and is_dbsqlcli:
+                    executes = True
+                    take(_stdin_text(stdin, before, cwd, files, moved) if val in _STDIN else (_read_file(val, cwd, files, moved) or _UNKNOWN))
+                elif flag == "--json":
+                    if val.startswith("@"):
+                        path = val[1:]
+                        raw = _stdin_text(stdin, before, cwd, files, moved) if path in _STDIN else _read_file(path, cwd, files, moved)
+                        if raw is _UNKNOWN or raw is None:
+                            # Only a request to the SQL API matters; other API calls (jobs, clusters) don't.
+                            if any("sql" in a.lower() for a in args):
+                                unknown = True
+                        else:
+                            take_json(raw)
+                    elif inline_write:
+                        take_json(val)
+            if is_dbsqlcli and not executes and (stdin is not None or n > 0):
+                take(_stdin_text(stdin, before, cwd, files, moved))  # dbsqlcli with no -e reads statements from its input
+    if inline_write and not found:
+        unknown = True
+    return found, unknown
 
 
 # ---- deciding one statement -----------------------------------------------------
@@ -601,7 +764,7 @@ def decide(event: dict[str, Any], load_config: Callable | None = None, make_back
     unparsed = False
     ctx = Context(cwd, load_config, make_backend, time_limit_s)
     if tool == "Bash":
-        statements, unparsed = sql_from_bash(str(ti.get("command") or ""))
+        statements, unparsed = sql_from_bash(str(ti.get("command") or ""), cwd)
     elif tool.startswith("mcp__"):
         known = any(re.search(p, tool) for p in DEFAULT_SQL_TOOLS)
         if not known:

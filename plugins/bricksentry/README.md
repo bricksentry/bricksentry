@@ -93,6 +93,8 @@ Each preview is noted in `~/.bricksentry/previews.jsonl` (table names, versions,
 
 **What version checks can't do:** they shrink the gap between the preview and the write to the moment between the hook's check and the write itself. A table can still change in that moment; nothing makes the check and the write one transaction. Writers that commit to the same tables all the time (streaming jobs, frequent MERGEs) make a preview go stale quickly, and the hook will ask you to preview again.
 
+**SQL in files and pipes:** a SQL runner given a local file (`dbsqlcli -e update.sql`, `dbsqlcli -e - < update.sql`, `cat update.sql | dbsqlcli -e -`, `databricks api post /api/2.0/sql/statements --json @req.json`) has that file read and checked like SQL written in the command; a file with no write runs without a prompt. SQL piped in from another program (`python gen.py | dbsqlcli -e -`), printed by a subshell (`-e "$(...)"`), or in a file the hook can't read asks.
+
 **What it can't see:** SQL run from a Python file or notebook (`spark.sql`), or through a tool it doesn't recognise. For a guarantee, also give the agent's Databricks identity no write access to production tables, as the main README describes under "Agents can't write to production".
 
 **Codex and Cursor** don't run this hook. There, and as a second line in Claude Code, add this to your project's `CLAUDE.md` or `AGENTS.md` (or Cursor rules):
