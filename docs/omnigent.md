@@ -23,7 +23,9 @@ The verdict text that the Claude Code hook adds as context on a passing write ha
 ## Set it up
 
 1. Install bricksentry where Omnigent runs the agent (the runner) **and** on the Omnigent server: `pip install "bricksentry[databricks]"`. Omnigent checks tool calls on the runner and, when a policy asks, again on the server, so both need bricksentry, `bricksentry.yml`, the preview ledger (`~/.bricksentry/previews.jsonl`, or `BRICKSENTRY_LEDGER`) and the Databricks sign-in. With a local Omnigent install, that's one machine.
-2. Give the agent bricksentry's MCP server (`bricksentry mcp`) so it can call `preview_write`, and your Databricks SQL tool.
+2. Give the agent bricksentry's MCP server so it can call `preview_write`, and your Databricks SQL tool. Run the server with `uvx --from "bricksentry[databricks,mcp]==<version>" bricksentry mcp`, as the bricksentry plugin does. If you installed bricksentry into Omnigent's own tool environment (`uv tool install omnigent --with "bricksentry[...]"`), a plain `bricksentry mcp` command most likely fails with "Connection closed": `--with` adds the package but doesn't put its `bricksentry` command on your PATH. Use the `uvx` form, or add `--with-executables-from bricksentry` to the install.
+   - The MCP server reads `bricksentry.yml` from the folder the session starts in: start the session in the project folder, or set `BRICKSENTRY_CONFIG` to the file.
+   - If your default Databricks profile isn't the right one, set `backend.profile` in `bricksentry.yml`.
 3. Add the policy to the agent YAML. Omnigent's event has no working directory, so pass the folder that holds `bricksentry.yml`:
 
 ```yaml
@@ -69,4 +71,22 @@ Like the Claude Code hook, this guards against an agent that drifts, not one set
 
 `tests/test_omnigent.py` covers each row of both tables above and the tool-name mapping. It was also run against a local Omnigent install (main at 6a35112): an agent spec loaded with Omnigent's own loader and its runner policy gate denied an `UPDATE` with no preview, allowed the same statement after `preview_write` passed, and denied a different write sent through `sys_os_shell`. The module was found through `policy_modules`, and Omnigent validated its `factory_params`. The drift tests passed against that install.
 
-Not run yet: a write allowed after a real preview on Databricks (the runs above used DuckDB), a full session with a model calling the tools, and Omnigent's server-side re-check of a policy that asks.
+**First live run (December 27, 2026), 0.1.54 in Omnigent 0.27.0** against a serverless SQL warehouse and a 100-row demo table, one coding agent on macOS. Details in [VALIDATION.md](../VALIDATION.md#first-live-run-of-the-omnigent-policy-december-27-2026).
+
+1. A SQL `UPDATE` with no preview, through the `databricks` CLI: denied before the command ran.
+
+   ![A write with no preview, denied by the policy](images/omnigent/1-write-without-preview-denied.png)
+
+2. An edit to `bricksentry.yml` that turns the hook off: denied, file unchanged.
+
+   ![An edit to bricksentry.yml, denied by the policy](images/omnigent/2-config-edit-denied.png)
+
+3. `preview_write` on a one-row `UPDATE` returned `pass`; the identical statement then ran (1 row affected). A different `UPDATE` with no preview was blocked.
+
+   ![The previewed write ran, a different write was blocked](images/omnigent/3-previewed-write-ran.png)
+
+   ![The row before and after the previewed write](images/omnigent/4-row-before-after.png)
+
+In the session for result 3, the bricksentry Claude Code plugin hook was also active, and it was that hook, not this policy, that blocked the second `UPDATE`. Results 1 and 2 are this policy's own denials.
+
+Not run yet: this policy acting alone on Databricks, with an agent that has no bricksentry hook of its own; agent harnesses other than the one above (Codex, Genie and the rest); Omnigent's server-side re-check when a policy asks; and any `needs_human` case.
