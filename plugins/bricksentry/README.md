@@ -92,11 +92,13 @@ Each preview is noted in `~/.bricksentry/previews.jsonl` (table names, versions,
 
 **What the ledger is, and isn't:** it guards against an agent skipping the check, not against the person whose computer it is. The hook denies edits through Claude Code's file tools and shell commands that name the file, but anyone (or any program) running as you outside Claude Code can edit it, and an edited verdict would be trusted. Keep it in your home folder with its default permissions (0600), and use the permissions setup in the main README when you need a guarantee.
 
+**One write, right away:** a shell command may run one SQL write, and before it only quick setup (`cd`, `export`, `echo`, `mkdir`, writing a file with `cat > f`). A second write, a repeat of the same write, anything that could wait (`sleep`, a script, a loop) or a write sent to the background is denied. The hook also reads the target's tags, column masks, row filter and owner again and denies when they changed since the preview, since those changes make no new table version.
+
 **What version checks can't do:** they shrink the gap between the preview and the write to the moment between the hook's check and the write itself. A table can still change in that moment; nothing makes the check and the write one transaction. Writers that commit to the same tables all the time (streaming jobs, frequent MERGEs) make a preview go stale quickly, and the hook will ask you to preview again.
 
 **SQL in files and pipes:** a SQL runner given a local file (`dbsqlcli -e update.sql`, `dbsqlcli -e - < update.sql`, `cat update.sql | dbsqlcli -e -`, `databricks api post /api/2.0/sql/statements --json @req.json`) has that file read and checked like SQL written in the command; a file with no write runs without a prompt. SQL piped in from another program (`python gen.py | dbsqlcli -e -`), printed by a subshell (`-e "$(...)"`), or in a file the hook can't read asks.
 
-**What it can't see:** SQL run from a Python file or notebook (`spark.sql`), or through a tool it doesn't recognise. For a guarantee, also give the agent's Databricks identity no write access to production tables, as the main README describes under "Agents can't write to production".
+**What it can't see:** SQL run from a script (`bash update.sh`, `python3 update.py`), a Python file or notebook (`spark.sql`), or through a tool it doesn't recognise. For a guarantee, also give the agent's Databricks identity no write access to production tables, as the main README describes under "Agents can't write to production".
 
 **Codex and Cursor** don't run this hook. There, and as a second line in Claude Code, add this to your project's `CLAUDE.md` or `AGENTS.md` (or Cursor rules):
 
