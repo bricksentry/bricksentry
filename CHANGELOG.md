@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.56 (2026-12-27)
 
 - **SQL run from a file or a pipe is checked.** The hook and the Omnigent policy now read the local file a SQL runner is given (`dbsqlcli -e update.sql`, `< update.sql`, `cat update.sql |`, `databricks api ... --json @req.json`) and check its statements like SQL written in the command; a file with no write runs without a prompt. SQL piped in from another program, printed by a subshell, or in a file that can't be read is treated as SQL bricksentry can't read: the hook asks, and the Omnigent policy denies unless `on_ask: ask` is set. Before, all of these ran unchecked. Found in a stress test.
 - **Omnigent policy (experimental): Omnigent's own tools under their MCP names.** `mcp__omnigent__sys_os_shell`, `mcp__omnigent__sys_terminal_send`, `mcp__omnigent__sys_os_write`, `mcp__omnigent__sys_os_edit` and the `omnigent__` forms are now checked like the plain names (the prefix is removed before matching, as Omnigent's builtin policies do). `sys_terminal_launch` with a `command` argument is checked too.
