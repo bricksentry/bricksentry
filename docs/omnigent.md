@@ -20,7 +20,7 @@ Omnigent combines policies in order: any `DENY` wins, then any `ASK`, otherwise 
 
 **Why `needs_human` is denied by default.** In Omnigent, `ASK` doesn't guarantee a person. In a live run on Omnigent 0.27.0 with a session in "Auto" approval mode, a `DELETE` whose preview got `needs_human` was approved with no one clicking anything, and it ran (see [VALIDATION.md](../VALIDATION.md)). Omnigent holds a tool-call `ASK` until its approval request is answered, but the answer can come from a surface other than a person, and a policy can't mark an `ASK` as needing a person or tell which approval mode a session is in. So the policy denies whenever a person has to decide, and the reason tells the agent to hand the write to a person.
 
-Set `on_ask: ask` only if a person answers every approval in your setup: not "Auto" mode, and not unattended, scheduled or automation runs. In 0.1.54 and earlier the policy always asked: on those versions, run sessions that can write to production where a person answers every approval, or give the agent a read-only identity and let a person or a job run the write (see the README, "Agents can't write to production").
+Set `on_ask: ask` only if a person answers every approval in your setup: not "Auto" mode, and not unattended, scheduled or automation runs. Choosing "Manual" when you start a Claude Code session isn't enough on its own: Omnigent then starts Claude Code without a `--permission-mode` flag, so it opens in the default mode from Claude Code's own settings (`permissions.defaultMode`), which can be Auto. Check the mode shown in the session. In 0.1.54 and earlier the policy always asked: on those versions, run sessions that can write to production where a person answers every approval, or give the agent a read-only identity and let a person or a job run the write (see the README, "Agents can't write to production").
 
 The verdict text that the Claude Code hook adds as context on a passing write has no place in an Omnigent response, so it isn't passed on.
 
@@ -69,6 +69,8 @@ No opinion on reads and listings (`sys_os_read`, `read_text_file`, `Read`, `Glob
 The argument names for Hermes, Goose and opencode file tools come from those agents, not from Omnigent's source, so the policy reads every usual key rather than one shape. Two tests fail if Omnigent's shell list or write families change without this module following; they run when Omnigent is installed.
 
 ## Limits
+
+If Omnigent can't reach its policy check in time (Claude Code's hook waits about 9 minutes), it falls back to asking Claude Code, which Auto mode may approve. Set `OMNIGENT_POLICY_UNAVAILABLE_ACTION=deny` where Omnigent runs to deny instead.
 
 Like the Claude Code hook, this guards against an agent that drifts, not one set on getting around it. SQL sent through a tool bricksentry doesn't recognize, or run from a script the agent wrote, isn't seen. Version checks narrow the gap between the preview and the write; they don't make the two one transaction. For agents that must never write to production, give them a read-only identity and let a person or a job run the write (see the README, "Agents can't write to production").
 
