@@ -3,6 +3,7 @@ through on a preview that didn't describe them."""
 
 from __future__ import annotations
 
+import json
 import time
 
 import pytest
@@ -171,3 +172,107 @@ def test_reading_the_ledger_is_allowed(command):
 ])
 def test_changing_the_ledger_is_still_denied(command):
     assert _bash(command).kind == "deny"
+
+
+# ---- Gap 4: tags, masks, row filters and owner changed after the preview ----------------------------
+
+GOV = [("owner", "", "data-eng"), ("table_tag", "tier", "gold")]
+
+
+class Governed:
+    """A Databricks-like backend whose governance can change without a new table version."""
+
+    name = "databricks"
+
+    def __init__(self):
+        self.rows = list(GOV)
+        self.fail = False
+
+    def table_state(self, t):
+        return {"id": "a1", "version": 0}
+
+    def governance(self, t):
+        if self.fail:
+            raise RuntimeError("warehouse asleep")
+        return sorted(self.rows)
+
+
+def _gov_decide(be, entry_governance=..., cfg=None):
+    sql = "UPDATE main.sales.orders SET status = 'held' WHERE order_id = 50"
+    e = {"ts": time.time(), "fingerprint": ledger.fingerprint(sql, "main.sales.orders", "databricks"),
+         "target": "main.sales.orders", "verdict": "pass", "base_version": 0, "base_id": "a1", "id": "g1",
+         "rules": [], "added": 0, "removed": 0, "changed": 1, "identity": None, "sources": NO_SOURCES}
+    if entry_governance is not ...:
+        e["governance"] = entry_governance
+    ledger.record(e)
+    cfg = cfg or Config.from_dict({"sandbox_schema": "main.sandbox"})
+    return H.decide({"tool_name": "mcp__databricks__execute_sql", "tool_input": {"statement": sql}, "cwd": "/tmp"},
+                    load_config=lambda _c: cfg, make_backend=lambda _c: be, time_limit_s=10)
+
+
+@pytest.mark.parametrize("change, said", [
+    (("table_tag", "classification", "restricted"), "added table tag classification"),
+    (("column_tag", "region:pii", "true"), "added column tag region:pii"),
+    (("mask", "amount", "main.sec.mask_amount"), "added column mask amount"),
+    (("row_filter", "", "main.sec.by_region"), "added row filter"),
+])
+def test_a_governance_change_after_the_preview_is_denied(change, said):
+    be = Governed()
+    recorded = ledger.governance_record(be.governance("t"))
+    be.rows.append(change)
+    d = _gov_decide(be, recorded)
+    assert d.kind == "deny" and said in d.reason
+
+
+def test_a_tag_value_or_owner_change_is_denied_without_naming_values():
+    be = Governed()
+    recorded = ledger.governance_record(be.governance("t"))
+    be.rows = [("owner", "", "someone-else"), ("table_tag", "tier", "gold")]
+    d = _gov_decide(be, recorded)
+    assert d.kind == "deny" and "someone-else" not in d.reason and "owner" in d.reason
+    assert "data-eng" not in json.dumps(recorded) and "gold" not in json.dumps(recorded)
+
+
+def test_unchanged_governance_goes_ahead():
+    be = Governed()
+    assert _gov_decide(be, ledger.governance_record(be.governance("t"))).kind == "context"
+
+
+def test_governance_that_cant_be_read_asks_and_old_previews_are_denied():
+    be = Governed()
+    assert _gov_decide(be, {"unreadable": "no access"}).kind == "ask"
+    ledger.path().unlink()
+    recorded = ledger.governance_record(be.governance("t"))
+    be.fail = True
+    assert _gov_decide(be, recorded).kind == "ask"
+    ledger.path().unlink()
+    be.fail = False
+    d = _gov_decide(be)  # recorded before 0.1.57
+    assert d.kind == "deny" and "older than 0.1.57" in d.reason
+
+
+def test_the_governance_check_can_be_turned_off():
+    be = Governed()
+    cfg = Config.from_dict({"sandbox_schema": "main.sandbox", "hook": {"check_governance": False}})
+    assert _gov_decide(be, None, cfg).kind == "context"
+
+
+def test_the_databricks_query_reads_one_table():
+    from bricksentry.backends.databricks_backend import DatabricksBackend
+
+    seen = []
+
+    class Q(DatabricksBackend):
+        def __init__(self):
+            pass
+
+        def query(self, sql):
+            seen.append(sql)
+            if "column_masks WHERE lower(schema_name)" in sql:
+                raise RuntimeError("UNRESOLVED_COLUMN schema_name")  # an older workspace
+            return [{"kind": "owner", "name": "", "value": "data-eng"},
+                    {"kind": "table_tag", "name": "Tier", "value": "gold"}]
+
+    rows = Q().governance("main.sales.orders")
+    assert rows == [("owner", "", "data-eng"), ("table_tag", "tier", "gold")]
+    assert len(seen) == 2 and "`main`.information_schema.table_tags" in seen[0]

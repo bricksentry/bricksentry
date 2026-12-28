@@ -307,13 +307,19 @@ class DatabricksBackend(Backend):
         for cat, items in by_catalog.items():
             where = " OR ".join(f"(lower(table_schema) = {self._lit(s)} AND lower(table_name) = {self._lit(n)})"
                                 for _, s, n in items)
-            sql = (f"SELECT 'mask' AS kind, table_schema, table_name, column_name "
-                   f"FROM {self.quote(cat)}.information_schema.column_masks WHERE {where} "
-                   f"UNION ALL SELECT 'filter' AS kind, table_schema, table_name, NULL AS column_name "
-                   f"FROM {self.quote(cat)}.information_schema.row_filters WHERE {where}")
-            try:
-                rows = self.query(sql)
-            except Exception:
+            rows = None
+            for scol in ("schema_name", "table_schema"):  # current and older names of the schema column
+                w = where.replace("table_schema", scol)
+                sql = (f"SELECT 'mask' AS kind, {scol} AS table_schema, table_name, column_name "
+                       f"FROM {self.quote(cat)}.information_schema.column_masks WHERE {w} "
+                       f"UNION ALL SELECT 'filter' AS kind, {scol} AS table_schema, table_name, NULL AS column_name "
+                       f"FROM {self.quote(cat)}.information_schema.row_filters WHERE {w}")
+                try:
+                    rows = self.query(sql)
+                    break
+                except Exception:
+                    continue
+            if rows is None:
                 continue
             for r in rows:
                 for t, s, n in items:
@@ -323,6 +329,40 @@ class DatabricksBackend(Backend):
                             e["masked"].append(str(r["column_name"]))
                         elif r.get("kind") == "filter":
                             e["row_filter"] = True
+        return out
+
+    def governance(self, table: str) -> list[tuple[str, str, str]] | None:
+        # One query over the catalog's information_schema. Unity Catalog names the table columns
+        # catalog_name/schema_name in the tag, mask and filter views and table_schema in TABLES; older
+        # workspaces used table_schema in the mask and filter views too, so that form is tried next.
+        parts = [p.strip("`") for p in table.split(".")]
+        if len(parts) != 3:
+            raise ValueError(f"{table} isn't a catalog.schema.table name")
+        cat, sch, tbl = parts
+        info = f"{self.quote(cat)}.information_schema"
+        s, t = self._lit(sch.lower()), self._lit(tbl.lower())
+
+        def sql(scol: str) -> str:
+            w = f"lower({scol}) = {s} AND lower(table_name) = {t}"
+            return (f"SELECT 'table_tag' AS kind, tag_name AS name, tag_value AS value FROM {info}.table_tags "
+                    f"WHERE lower(schema_name) = {s} AND lower(table_name) = {t} "
+                    f"UNION ALL SELECT 'column_tag', concat(column_name, ':', tag_name), tag_value "
+                    f"FROM {info}.column_tags WHERE lower(schema_name) = {s} AND lower(table_name) = {t} "
+                    f"UNION ALL SELECT 'mask', column_name, concat_ws('.', mask_catalog, mask_schema, mask_name) "
+                    f"FROM {info}.column_masks WHERE {w} "
+                    f"UNION ALL SELECT 'row_filter', '', concat_ws('.', filter_catalog, filter_schema, filter_name) "
+                    f"FROM {info}.row_filters WHERE {w} "
+                    f"UNION ALL SELECT 'owner', '', table_owner FROM {info}.tables "
+                    f"WHERE lower(table_schema) = {s} AND lower(table_name) = {t}")
+
+        try:
+            rows = self.query(sql("schema_name"))
+        except Exception:
+            rows = self.query(sql("table_schema"))
+        out = sorted({(str(r.get("kind")), str(r.get("name") or "").lower(), str(r.get("value") or ""))
+                      for r in rows})
+        if not any(k == "owner" for k, _, _ in out):
+            raise LookupError(f"{table} isn't listed in {cat}.information_schema.tables")
         return out
 
     def schema_exists(self, schema: str) -> bool | None:

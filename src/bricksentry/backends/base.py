@@ -106,6 +106,11 @@ class Backend(ABC):
         Engines without them return nothing."""
         return {}
 
+    def governance(self, table: str) -> list[tuple[str, str, str]] | None:
+        """The table's governance as sorted ``(kind, name, value)`` rows: table tags, column tags, column
+        masks, row filter and owner. None on an engine without them. Raises when they can't be read."""
+        return None
+
     def columns_at(self, table: str, version: int | None, strict: bool = False) -> dict[str, str]:
         """Like :meth:`columns`, for ``table`` at ``version``. With ``strict``, raise if the
         version can't be read (engines without time travel just read the table)."""

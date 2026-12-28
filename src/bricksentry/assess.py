@@ -498,6 +498,7 @@ class Bricksentry:
                 "changed": diff.changed_rows if diff else "?",
                 "identity": self._identity(),
                 "tags": self._tag_names(target),
+                "governance": self._governance(target),
                 "sources": sources if sources is not None else
                 {"complete": False, "reason": "sources weren't recorded", "objects": {}},
             })
@@ -516,6 +517,16 @@ class Bricksentry:
         except Exception:
             return None
         return sorted(set(map(str, tags)) | {f"{c}:{t}" for c, ts in cols.items() for t in ts})
+
+    def _governance(self, target: str) -> dict[str, Any] | None:
+        """Tags, masks, row filter and owner of the target, hashed, for the hook to compare before the write.
+        None on an engine without them; ``{"unreadable": reason}`` when they couldn't be read."""
+        from bricksentry import ledger
+
+        try:
+            return ledger.governance_record(self.backend.governance(target))
+        except Exception as e:
+            return {"unreadable": str(e)[:200] or type(e).__name__}
 
     def _identity(self) -> dict[str, str] | None:
         """The workspace and user the preview ran as, for the ledger. None if unknown."""
