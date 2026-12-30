@@ -24,4 +24,4 @@ __all__ = [
     "TableDiff",
     "Verdict",
 ]
-__version__ = "0.1.57"
+__version__ = "0.1.58.dev2"

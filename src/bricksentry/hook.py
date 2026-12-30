@@ -97,9 +97,6 @@ from bricksentry.preview import _WRITE_RE, SAFE_ALTERNATIVES, _masked, statement
 # mcp__databricks__execute_sql or mcp__plugin_x_dbsql__run_query.
 DEFAULT_SQL_TOOLS = [r"(?i)^mcp__.*(databricks|dbsql|sql|spark).*__.*(sql|query|statement|execute|run)"]
 SQL_FIELDS = ("statement", "sql", "query", "sql_query", "sql_statement", "command", "code")
-# Fields that hold nothing but SQL: a write in one of them, in a tool bricksentry doesn't know, may be
-# Databricks under another server name. ("command" and "code" also carry shell and notes.)
-_SQL_ONLY_FIELDS = ("statement", "sql", "query", "sql_query", "sql_statement")
 
 _RUNNER = re.compile(r"\b(databricks|dbsqlcli|dbsql)\b", re.I)
 # Whitespace or a /* comment */ between words, and a table name that may be quoted (with spaces).
@@ -876,16 +873,70 @@ def _no_config(event: dict[str, Any]) -> Decision:
     return NOTHING
 
 
+_SEARCH_TOOL = re.compile(r"(?i)search|find|lookup")
+
+
+def _sql_key(key: Any) -> bool:
+    """A field name that holds SQL in some tool: any case, with or without _ or -."""
+    k = re.sub(r"[^a-z]", "", str(key).lower())
+    return k == "q" or k.endswith("commandtext") or any(w in k for w in ("sql", "statement", "query", "queries"))
+
+
+def _sql_field_texts(value: Any, inside: bool = False, depth: int = 0) -> list[str]:
+    """Strings under SQL-named fields, at any depth (lists, nested objects such as request.sql)."""
+    if depth > 6:
+        return []
+    if isinstance(value, str):
+        return [value] if inside else []
+    if isinstance(value, dict):
+        out: list[str] = []
+        for k, v in value.items():
+            out += _sql_field_texts(v, inside or _sql_key(k), depth + 1)
+        return out
+    if isinstance(value, (list, tuple)):
+        return [t for v in value for t in _sql_field_texts(v, inside, depth + 1)]
+    return []
+
+
+def config_digest(cwd: str | None) -> str | None:
+    """A hash of the bricksentry.yml the hook would read from ``cwd``, or None if there's none."""
+    import hashlib
+
+    from bricksentry.config import DEFAULT_CONFIG_NAMES
+
+    env = os.environ.get("BRICKSENTRY_CONFIG")
+    paths = [Path(env)] if env else [Path(cwd or os.getcwd()) / n for n in DEFAULT_CONFIG_NAMES]
+    for p in paths:
+        try:
+            return hashlib.sha256(p.read_bytes()).hexdigest()
+        except OSError:
+            continue
+    return None
+
+
+def _config_changed(event: dict[str, Any]) -> Decision | None:
+    """A deny when the caller recorded the config at the start (``config_digest``) and it differs now."""
+    expected = event.get("config_digest")
+    if expected and config_digest(event.get("cwd")) != expected:
+        return _deny("bricksentry.yml changed since this session started, so SQL writes are denied. If a person "
+                     "made the change, restart the agent to use it.")
+    return None
+
+
 def _unknown_sql_tool(tool: str, ti: dict[str, Any], ctx: Context, event: dict[str, Any]) -> Decision:
     """An MCP tool that isn't a known SQL tool, but whose usual SQL field holds a write. It may run on
     Databricks under a server name bricksentry doesn't recognise, so a person decides, and is told how
     to name it either way."""
-    texts = [ti.get(k) for k in _SQL_ONLY_FIELDS]
-    if not any(_looks_like_sql(t) and _writes(t) for t in texts):
+    if _SEARCH_TOOL.search(tool.rsplit("__", 1)[-1]):
+        return NOTHING  # a search, find or lookup tool: its query is text to look for, not SQL to run
+    if not any(_looks_like_sql(t) and _writes(t) for t in _sql_field_texts(ti)):
         return NOTHING
     cfg = ctx.config
     if cfg is None:
         return _no_config(event)
+    changed = _config_changed(event)
+    if changed:
+        return changed
     if not bool(_setting(cfg, "enabled", True)):
         return NOTHING
     skip = [str(p) for p in (_setting(cfg, "skip_tools", []) or [])]
@@ -955,6 +1006,10 @@ def decide(event: dict[str, Any], load_config: Callable | None = None, make_back
     cfg = ctx.config
     if cfg is None:
         return _no_config(event) if unparsed or any(_writes(sql) for sql in statements) else NOTHING
+    if unparsed or any(_writes(sql) for sql in statements):
+        changed = _config_changed(event)
+        if changed:
+            return changed
     if not bool(_setting(cfg, "enabled", True)):
         return NOTHING
     if unparsed:

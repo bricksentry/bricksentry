@@ -211,15 +211,30 @@ def _unmatched_sql(name: str, args: Any) -> str | None:
 ON_ASK = ("deny", "ask")
 
 
-def _require_config(project_dir: str | None) -> None:
-    """Refuse to load when there's no bricksentry.yml where the policy will look, so a wrong
-    project_dir is an error at load rather than a policy with nothing to check against."""
-    from bricksentry.hook import _load_project_config
+# The config each project_dir had when the policy first loaded in this process. Omnigent loads the
+# policy again for later calls, and those loads must neither fail nor accept a changed config.
+_LOADED: dict[str, str] = {}
 
+
+def _key(project_dir: str | None) -> str:
+    import os
+
+    return os.path.abspath(project_dir) if project_dir else ""
+
+
+def _require_config(project_dir: str | None) -> None:
+    """Refuse the first load when there's no bricksentry.yml where the policy will look, so a wrong
+    project_dir is an error when the agent starts rather than a policy with nothing to check against.
+    A later load (the config lost mid-session) doesn't raise: SQL writes are denied with a reason."""
+    from bricksentry.hook import _load_project_config, config_digest
+
+    if _key(project_dir) in _LOADED:
+        return
     if _load_project_config(project_dir) is None:
         where = project_dir or "the current folder"
         raise ValueError(f"bricksentry: no bricksentry.yml in {where}. Set project_dir to the folder with "
                          "bricksentry.yml (or set BRICKSENTRY_CONFIG); without it the policy can't check any write.")
+    _LOADED[_key(project_dir)] = config_digest(project_dir) or ""
 _PERSON_NEEDED = ("A person has to review this and run it outside the agent, or run the agent where a person "
                   "answers every approval and set on_ask: ask.")
 
@@ -263,6 +278,8 @@ def safe_writes(project_dir: str | None = None, time_limit_s: float = 45.0, on_a
             worst: Any = None
             for e in to_hook_events(name, arguments, project_dir):
                 e["require_config"] = True  # a missing bricksentry.yml denies SQL writes, not skips them
+                if _LOADED.get(_key(project_dir)):
+                    e["config_digest"] = _LOADED[_key(project_dir)]  # and so does one changed since the start
                 d = decide(e, time_limit_s=time_limit_s)
                 if _ORDER.get(getattr(d, "kind", None), 0) > _ORDER.get(getattr(worst, "kind", None), 0):
                     worst = d
