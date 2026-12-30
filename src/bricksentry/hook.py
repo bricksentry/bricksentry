@@ -66,13 +66,15 @@ Settings (all optional), under ``hook:`` in bricksentry.yml::
       check_sources: true      # deny when a table the statement reads changed since the preview
       check_governance: true   # deny when the target's tags, masks, row filter or owner changed since
       sql_tools: []            # extra regexes for MCP tool names that run SQL
+      skip_tools: []           # regexes for MCP tools whose SQL doesn't reach Databricks
 
 Checking versions narrows the time between the preview and the write to the moment between
 the hook's check and the write itself; it doesn't make the two atomic. A table can still
 change in that moment. See ``bricksentry.sources``.
 
-What it can't see: SQL run from a Python file or notebook (``spark.sql``), or through a
-tool it doesn't recognise. For a guarantee, give the agent's Databricks identity no
+What it can't see: SQL run from a Python file or notebook (``spark.sql``), or SQL in an
+unusual field of an MCP tool it doesn't recognise (a write in such a tool's ``statement``,
+``sql`` or ``query`` field asks, naming the tool for ``sql_tools`` or ``skip_tools``). For a guarantee, give the agent's Databricks identity no
 write access to production tables (README: "Agents can't write to production").
 """
 
@@ -95,6 +97,9 @@ from bricksentry.preview import _WRITE_RE, SAFE_ALTERNATIVES, _masked, statement
 # mcp__databricks__execute_sql or mcp__plugin_x_dbsql__run_query.
 DEFAULT_SQL_TOOLS = [r"(?i)^mcp__.*(databricks|dbsql|sql|spark).*__.*(sql|query|statement|execute|run)"]
 SQL_FIELDS = ("statement", "sql", "query", "sql_query", "sql_statement", "command", "code")
+# Fields that hold nothing but SQL: a write in one of them, in a tool bricksentry doesn't know, may be
+# Databricks under another server name. ("command" and "code" also carry shell and notes.)
+_SQL_ONLY_FIELDS = ("statement", "sql", "query", "sql_query", "sql_statement")
 
 _RUNNER = re.compile(r"\b(databricks|dbsqlcli|dbsql)\b", re.I)
 # Whitespace or a /* comment */ between words, and a table name that may be quoted (with spaces).
@@ -860,6 +865,37 @@ def _mentions_config(text: str, cwd: str | None) -> bool:
     return False
 
 
+def _no_config(event: dict[str, Any]) -> Decision:
+    """No bricksentry.yml for a SQL write. The Claude Code hook is installed for every project, so a
+    project without one isn't checked; a caller that set ``require_config`` (the Omnigent policy, turned
+    on for one project) denies instead, because a missing or misnamed file must not switch it off."""
+    if event.get("require_config"):
+        where = event.get("cwd") or os.getcwd()
+        return _deny(f"no bricksentry.yml in {where}, so this SQL write can't be checked. Put the config back "
+                     "(or fix project_dir), then preview the write.")
+    return NOTHING
+
+
+def _unknown_sql_tool(tool: str, ti: dict[str, Any], ctx: Context, event: dict[str, Any]) -> Decision:
+    """An MCP tool that isn't a known SQL tool, but whose usual SQL field holds a write. It may run on
+    Databricks under a server name bricksentry doesn't recognise, so a person decides, and is told how
+    to name it either way."""
+    texts = [ti.get(k) for k in _SQL_ONLY_FIELDS]
+    if not any(_looks_like_sql(t) and _writes(t) for t in texts):
+        return NOTHING
+    cfg = ctx.config
+    if cfg is None:
+        return _no_config(event)
+    if not bool(_setting(cfg, "enabled", True)):
+        return NOTHING
+    skip = [str(p) for p in (_setting(cfg, "skip_tools", []) or [])]
+    if any(re.search(p, tool) for p in skip):
+        return NOTHING
+    return _ask(f"{tool} isn't a SQL tool bricksentry recognises, but it sends a SQL write, so it wasn't matched "
+                "to a preview. If it runs on Databricks, add a regex for it to hook.sql_tools in bricksentry.yml "
+                "so it's checked; if it doesn't, add one to hook.skip_tools.")
+
+
 def decide(event: dict[str, Any], load_config: Callable | None = None, make_backend: Callable | None = None,
            time_limit_s: float = 45.0) -> Decision:
     tool = str(event.get("tool_name") or "")
@@ -907,7 +943,7 @@ def decide(event: dict[str, Any], load_config: Callable | None = None, make_back
             extra = [str(p) for p in (_setting(cfg, "sql_tools", []) or [])] if cfg is not None else []
             known = any(re.search(p, tool) for p in extra)
         if not known:
-            return NOTHING
+            return _unknown_sql_tool(tool, ti, ctx, event)
         statements = sql_from_mcp(ti, deep=True)
         if not statements:
             return NOTHING
@@ -917,7 +953,9 @@ def decide(event: dict[str, Any], load_config: Callable | None = None, make_back
         return NOTHING
 
     cfg = ctx.config
-    if cfg is None or not bool(_setting(cfg, "enabled", True)):
+    if cfg is None:
+        return _no_config(event) if unparsed or any(_writes(sql) for sql in statements) else NOTHING
+    if not bool(_setting(cfg, "enabled", True)):
         return NOTHING
     if unparsed:
         return _ask("this command seems to run a SQL write, but the statement can't be taken out of it to match a "

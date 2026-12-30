@@ -57,3 +57,12 @@ def _fixed_sample(monkeypatch):
     """Sampled diffs use the unsalted hash in tests, so a test can pick rows outside the sample.
     Production salts every sampled diff (see test_0145.py for the salted path)."""
     monkeypatch.setattr("bricksentry.diff._new_sample_salt", lambda: None)
+
+
+@pytest.fixture(autouse=True)
+def _restore_subprocess(monkeypatch):
+    """The MCP server wraps subprocess for the programs it starts; undo that after each test."""
+    import subprocess
+
+    monkeypatch.setattr(subprocess.Popen, "__init__", subprocess.Popen.__init__)
+    monkeypatch.setattr(subprocess, "run", subprocess.run)

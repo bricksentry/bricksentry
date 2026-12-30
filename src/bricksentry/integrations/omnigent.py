@@ -14,8 +14,12 @@ policy response, so the same rules apply to every agent Omnigent runs:
 
 An error inside the policy is treated the same way (``DENY``, or ``ASK`` with ``on_ask: ask``), never a
 silent allow. Like the hook, this guards against an
-agent that drifts, not one set on getting around it: SQL sent through a tool bricksentry doesn't
-recognize, or run from a script the agent wrote, isn't seen.
+agent that drifts, not one set on getting around it: SQL run from a script the agent wrote isn't
+seen. A SQL write through an MCP tool bricksentry doesn't recognize is denied (or asked, with
+``on_ask: ask``) until the tool is named in ``hook.sql_tools`` or ``hook.skip_tools``.
+
+The policy refuses to load when ``project_dir`` has no ``bricksentry.yml``, and denies SQL writes
+if the file goes missing later.
 
 Agent YAML::
 
@@ -205,6 +209,17 @@ def _unmatched_sql(name: str, args: Any) -> str | None:
 
 
 ON_ASK = ("deny", "ask")
+
+
+def _require_config(project_dir: str | None) -> None:
+    """Refuse to load when there's no bricksentry.yml where the policy will look, so a wrong
+    project_dir is an error at load rather than a policy with nothing to check against."""
+    from bricksentry.hook import _load_project_config
+
+    if _load_project_config(project_dir) is None:
+        where = project_dir or "the current folder"
+        raise ValueError(f"bricksentry: no bricksentry.yml in {where}. Set project_dir to the folder with "
+                         "bricksentry.yml (or set BRICKSENTRY_CONFIG); without it the policy can't check any write.")
 _PERSON_NEEDED = ("A person has to review this and run it outside the agent, or run the agent where a person "
                   "answers every approval and set on_ask: ask.")
 
@@ -220,6 +235,8 @@ def safe_writes(project_dir: str | None = None, time_limit_s: float = 45.0, on_a
     policy can't tell, so "needs a human" is denied unless you know a person answers every approval."""
     if on_ask not in ON_ASK:
         raise ValueError(f"on_ask must be one of {', '.join(ON_ASK)}, not {on_ask!r}")
+    if _decide is None:
+        _require_config(project_dir)
 
     def respond(result: dict[str, Any] | None) -> dict[str, Any] | None:
         if result is not None and result.get("result") == "ASK" and on_ask == "deny":
@@ -245,6 +262,7 @@ def safe_writes(project_dir: str | None = None, time_limit_s: float = 45.0, on_a
                 arguments = {}
             worst: Any = None
             for e in to_hook_events(name, arguments, project_dir):
+                e["require_config"] = True  # a missing bricksentry.yml denies SQL writes, not skips them
                 d = decide(e, time_limit_s=time_limit_s)
                 if _ORDER.get(getattr(d, "kind", None), 0) > _ORDER.get(getattr(worst, "kind", None), 0):
                     worst = d

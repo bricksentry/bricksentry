@@ -43,13 +43,17 @@ policies:
       # on_ask: ask        # only if a person answers every approval (default: deny)
 ```
 
-4. Optional: list it in Omnigent's policy picker, and allow it for uploaded agent bundles, by adding the module to the server config:
+   The policy won't load if that folder has no `bricksentry.yml`, and it denies SQL writes if the file goes missing later.
+
+4. Register the module in Omnigent's server config. A normal `omnigent run agent.yaml` starts a session on the server, which only accepts registered policy handlers; without this it stops with "is not a registered policy handler". It also lists the policy in Omnigent's policy picker:
 
 ```yaml
 # server_config.yaml
 policy_modules:
   - bricksentry.integrations.omnigent
 ```
+
+   For a quick local test without the server, `omnigent run agent.yaml --no-session` runs the agent with the policy and skips that check.
 
 ## Which tools it reads
 
@@ -62,7 +66,7 @@ Every Omnigent tool family that can run a command or write a file (checked again
 | File writes | `sys_os_write`, `sys_os_edit` (both the `edits` list and the single `oldText`/`newText` form), pi and opencode `write`/`edit`, ACP `write_text_file` (goose, qwen), Hermes `write_file`, Goose `developer__write`, `developer__edit`, `developer__text_editor`, Claude Code `Write`, `Edit`, `MultiEdit`, `NotebookEdit` | Every path key (`path`, `file_path`, `filePath`, `notebook_path`) and all new text, to keep the agent from editing `bricksentry.yml` or the preview ledger |
 | Codex | `apply_patch` (patch text in `input`, `patch`, `command` or as raw text, or a `changes` list) | Every file the patch adds, updates, deletes or moves to, and the added lines |
 | Code | Hermes `execute_code` | Code naming the ledger is denied, code writing `bricksentry.yml` asks, and a SQL write in the code asks (it can't be matched to a preview) |
-| MCP | `mcp__server__tool` or `server__tool` | SQL tools matching the hook's patterns (Databricks, DBSQL, SQL or Spark servers with a SQL, query, statement, execute or run tool), plus any in `hook.sql_tools` in `bricksentry.yml` |
+| MCP | `mcp__server__tool` or `server__tool` | SQL tools matching the hook's patterns (Databricks, DBSQL, SQL or Spark servers with a SQL, query, statement, execute or run tool), plus any in `hook.sql_tools` in `bricksentry.yml`. Any other MCP tool whose `statement`, `sql`, `query`, `sql_query` or `sql_statement` field holds a SQL write is denied (asked with `on_ask: ask`), with a reason naming the tool: add it to `hook.sql_tools` if it runs on Databricks, or to `hook.skip_tools` if it doesn't |
 
 No opinion on reads and listings (`sys_os_read`, `read_text_file`, `Read`, `Glob`, `Grep`, `read_file`, `search_files`, `developer__read_image`, `developer__tree`, `sys_terminal_read`, `sys_terminal_list`), on `sys_terminal_close`, or on `sys_terminal_launch`, which starts a command fixed in the agent spec and carries no command text.
 
@@ -72,7 +76,7 @@ The argument names for Hermes, Goose and opencode file tools come from those age
 
 If Omnigent can't reach its policy check in time (Claude Code's hook waits about 9 minutes), it falls back to asking Claude Code, which Auto mode may approve. Set `OMNIGENT_POLICY_UNAVAILABLE_ACTION=deny` where Omnigent runs to deny instead.
 
-Like the Claude Code hook, this guards against an agent that drifts, not one set on getting around it. SQL sent through a tool bricksentry doesn't recognize, or run from a script the agent wrote (`bash update.sh`, `python3 update.py`), isn't seen; an adversarial run confirmed both an `UPDATE` and a `DROP TABLE` that way. The dependable control is an agent identity with no write grant on production. A SQL file handed to a runner (`dbsqlcli -e update.sql`) is read from `project_dir`, so set it; without it, or for SQL piped in from another program, the policy denies. A command typed into a terminal over several `sys_terminal_send` calls isn't seen as one statement (text typed without Enter is treated as a person's decision, so it's denied by default), and an agent that drives the Databricks SQL editor through a browser isn't seen at all. Version checks narrow the gap between the preview and the write; they don't make the two one transaction. A command may not put anything that can wait before a write, but two sessions can still each pass the check before either writes. For agents that must never write to production, give them a read-only identity and let a person or a job run the write (see the README, "Agents can't write to production").
+Like the Claude Code hook, this guards against an agent that drifts, not one set on getting around it. SQL run from a script the agent wrote (`bash update.sh`, `python3 update.py`) isn't seen; an adversarial run confirmed both an `UPDATE` and a `DROP TABLE` that way. An MCP tool bricksentry doesn't recognize is caught only when its usual SQL field holds the write; SQL hidden in another field of such a tool isn't seen. The dependable control is an agent identity with no write grant on production. A SQL file handed to a runner (`dbsqlcli -e update.sql`) is read from `project_dir`, so set it; without it, or for SQL piped in from another program, the policy denies. A command typed into a terminal over several `sys_terminal_send` calls isn't seen as one statement (text typed without Enter is treated as a person's decision, so it's denied by default), and an agent that drives the Databricks SQL editor through a browser isn't seen at all. Version checks narrow the gap between the preview and the write; they don't make the two one transaction. A command may not put anything that can wait before a write, but two sessions can still each pass the check before either writes. For agents that must never write to production, give them a read-only identity and let a person or a job run the write (see the README, "Agents can't write to production").
 
 ## Tested
 

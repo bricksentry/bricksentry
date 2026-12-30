@@ -188,6 +188,42 @@ def startup_line() -> str:
         return f"bricksentry: could not read {path}: {str(e).splitlines()[0][:200] if str(e) else type(e).__name__}"
 
 
+SIGN_IN_TIME_LIMIT_S = 60
+
+
+def isolate_child_programs(time_limit_s: float = SIGN_IN_TIME_LIMIT_S) -> None:
+    """Keep the server's standard input away from the programs it starts, and give them a time limit.
+
+    The Databricks SDK signs in by running a program (``databricks auth token``, ``az``). Started
+    without its own input, that program shares the server's, which over stdio is the MCP channel:
+    on Windows it could wait on it, and the preview never finished. Children now get an empty input
+    unless one is given, and ``subprocess.run`` without a timeout stops after ``time_limit_s``, so a
+    stuck sign-in is an error the tool reports instead of a call that never returns."""
+    import functools
+    import subprocess
+
+    if getattr(subprocess.Popen.__init__, "_bricksentry_isolated", False):
+        return
+    popen_init = subprocess.Popen.__init__
+    run = subprocess.run
+
+    @functools.wraps(popen_init)
+    def _init(self, *args, **kwargs):
+        if len(args) < 4 and kwargs.get("stdin") is None:  # stdin is Popen's fourth parameter
+            kwargs["stdin"] = subprocess.DEVNULL
+        popen_init(self, *args, **kwargs)
+
+    @functools.wraps(run)
+    def _run(*args, **kwargs):
+        if kwargs.get("timeout") is None:
+            kwargs["timeout"] = time_limit_s
+        return run(*args, **kwargs)
+
+    _init._bricksentry_isolated = True  # type: ignore[attr-defined]
+    subprocess.Popen.__init__ = _init  # type: ignore[method-assign]
+    subprocess.run = _run
+
+
 def serve(
     transport: str = "stdio",
     host: str | None = None,
@@ -198,6 +234,7 @@ def serve(
     # An MCP server without a bricksentry.yml would quietly check an empty local
     # database. Make every tool say so instead, and say at start-up what it will use.
     os.environ.setdefault("BRICKSENTRY_REQUIRE_CONFIG", "1")
+    isolate_child_programs()
     print(startup_line(), file=sys.stderr, flush=True)
     if transport == "stdio":
         build_server(read_only=read_only).run(transport="stdio")

@@ -86,6 +86,7 @@ hook:
   check_sources: true    # deny when a table the statement reads changed since the preview
   check_governance: true # deny when the target's tags, masks, row filter or owner changed since
   sql_tools: []          # extra regexes for MCP tool names that run SQL
+  skip_tools: []         # regexes for MCP tools whose SQL doesn't reach Databricks
 ```
 
 Each preview is noted in `~/.bricksentry/previews.jsonl` (table names, versions, verdicts and counts, the Delta id and version of every table the statement reads, hashes of the views and functions in between, and on Databricks the workspace and user it ran as; never table values); the hook denies any attempt to edit that file.
@@ -98,7 +99,7 @@ Each preview is noted in `~/.bricksentry/previews.jsonl` (table names, versions,
 
 **SQL in files and pipes:** a SQL runner given a local file (`dbsqlcli -e update.sql`, `dbsqlcli -e - < update.sql`, `cat update.sql | dbsqlcli -e -`, `databricks api post /api/2.0/sql/statements --json @req.json`) has that file read and checked like SQL written in the command; a file with no write runs without a prompt. SQL piped in from another program (`python gen.py | dbsqlcli -e -`), printed by a subshell (`-e "$(...)"`), or in a file the hook can't read asks.
 
-**What it can't see:** SQL run from a script (`bash update.sh`, `python3 update.py`), a Python file or notebook (`spark.sql`), or through a tool it doesn't recognise. For a guarantee, also give the agent's Databricks identity no write access to production tables, as the main README describes under "Agents can't write to production".
+**What it can't see:** SQL run from a script (`bash update.sh`, `python3 update.py`), a Python file or notebook (`spark.sql`), or SQL hidden in an unusual field of an MCP tool it doesn't recognise (a SQL write in the `statement`, `sql` or `query` field of such a tool asks, naming the tool, so you can add it to `hook.sql_tools` or `hook.skip_tools`). For a guarantee, also give the agent's Databricks identity no write access to production tables, as the main README describes under "Agents can't write to production".
 
 **Codex and Cursor** don't run this hook. There, and as a second line in Claude Code, add this to your project's `CLAUDE.md` or `AGENTS.md` (or Cursor rules):
 

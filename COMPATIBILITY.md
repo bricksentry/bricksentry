@@ -56,7 +56,7 @@ Every key below keeps its name and meaning. A file that loads in 1.0 loads in ev
   `removal_budget`, `near_duplicate_keys`, `history`
 - **`removal_budget`:** `window_hours`, `max_pct`, `verdict`
 - **`notify`:** `on`, `slack_webhook`, `teams_webhook`, `mentions`, `run_url`
-- **`hook`:** `enabled`, `max_age_minutes`, `check_version`, `check_identity`, `check_sources`, `check_governance`, `sql_tools`
+- **`hook`:** `enabled`, `max_age_minutes`, `check_version`, `check_identity`, `check_sources`, `check_governance`, `sql_tools`, `skip_tools`
 - **`lineage`:** `type`, `depth`, `lookback_days`, `lineage_table`, `tables_table`, `tags_table`,
   `max_nodes`, `exclude`, `exclude_dropped`, `edges`, `owners`, `tags`, `column_depth`,
   `column_lineage_table`, `column_tags_table`, `column_edges`, `column_tags`

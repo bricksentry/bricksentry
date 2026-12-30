@@ -45,7 +45,8 @@ TOP_LEVEL_KEYS = {
     "hook", "expect_mismatch", "removal_budget",
 }
 TABLE_KEYS = {"keys", "key", "segment_by", "paths", "candidate", "measures", "removal_budget", "near_duplicate_keys", "history"}
-HOOK_KEYS = {"enabled", "max_age_minutes", "check_version", "check_identity", "sql_tools"}
+HOOK_KEYS = {"enabled", "max_age_minutes", "check_version", "check_identity", "check_sources", "check_governance", "sql_tools",
+             "skip_tools"}
 NOTIFY_KEYS = {"on", "slack_webhook", "teams_webhook", "mentions", "run_url"}
 LINEAGE_KEYS = {
     "type", "depth", "lookback_days", "lineage_table", "tables_table", "tags_table", "max_nodes",

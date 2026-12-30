@@ -10,9 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from bricksentry import Config
+from bricksentry import Config, mcp_server
 from bricksentry import hook as H
-from bricksentry import mcp_server
 from bricksentry.integrations import omnigent as O
 
 SQL = "DELETE FROM sales.orders WHERE order_id < 900"
@@ -170,3 +169,8 @@ def test_the_docs_say_policy_modules_is_needed_for_omnigent_run():
     doc = (Path(__file__).parent.parent / "docs" / "omnigent.md").read_text()
     assert "Optional: list it in Omnigent's policy picker" not in doc
     assert "policy_modules" in doc and "--no-session" in doc
+
+
+@pytest.mark.parametrize("key", ["check_sources", "check_governance", "skip_tools"])
+def test_documented_hook_settings_are_not_reported_as_typos(key):
+    assert not [w for w in Config.from_dict({**CFG, "hook": {key: True}}).warnings if key in w]
