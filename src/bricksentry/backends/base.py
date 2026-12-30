@@ -7,6 +7,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import logging
+import re
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
@@ -17,6 +18,11 @@ log = logging.getLogger("bricksentry")
 # A time limit for the whole call (an agent tool call, say), shared by every query it
 # runs. None means no limit beyond each backend's own per-query timeouts.
 _DEADLINE: contextvars.ContextVar[float | None] = contextvars.ContextVar("bricksentry_deadline", default=None)
+
+
+# How Databricks (error classes) and DuckDB say a table or schema doesn't exist.
+_NOT_FOUND = re.compile(r"TABLE_OR_VIEW_NOT_FOUND|SCHEMA_NOT_FOUND|Table with name \S+ does not exist|"
+                        r"Table or view not found", re.I)
 
 
 class TimeLimitExceeded(TimeoutError):
@@ -174,6 +180,17 @@ class Backend(ABC):
             return True
         except Exception:
             return False
+
+    def table_missing(self, table: str) -> bool:
+        """True only when the engine says the table (or its schema) doesn't exist. Any other error, such
+        as a stopped warehouse or a lost sign-in, is raised: it says nothing about the table."""
+        try:
+            self.columns(table)
+            return False
+        except Exception as e:
+            if _NOT_FOUND.search(str(e)):
+                return True
+            raise
 
     @abstractmethod
     def clone(self, source: str, target: str) -> None:

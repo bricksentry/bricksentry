@@ -681,9 +681,17 @@ def decide_statement(sql: str, ctx: Context) -> Decision:
     max_age = float(_setting(cfg, "max_age_minutes", 30)) * 60
     entry = ledger.find(fp, target, max_age)
     if entry is None:
-        ok, exists = ctx.call(lambda: ctx.backend().table_exists(target))
-        if ok and exists is False:
-            return NOTHING  # a write that creates a new table: nothing to compare against
+        if "." not in target:
+            return _deny(f"no preview of this statement, and {target} has no schema in its name, so bricksentry "
+                         "can't tell which table it writes to. Use the full name (schema.table or "
+                         "catalog.schema.table), preview that statement, then run it unchanged.")
+        if hasattr(ctx.backend(), "table_missing"):
+            ok, missing = ctx.call(lambda: ctx.backend().table_missing(target))
+        else:  # a minimal backend
+            ok, exists = ctx.call(lambda: ctx.backend().table_exists(target))
+            missing = exists is False
+        if ok and missing is True:
+            return NOTHING  # the engine says the table doesn't exist: nothing to compare against
         return _deny(
             f"no preview of this exact statement on {target} in the last {int(max_age // 60)} minutes. Call "
             f"preview_write with this exact SQL and target {target} first, follow the verdict, then run the "
