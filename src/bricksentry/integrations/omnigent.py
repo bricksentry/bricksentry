@@ -58,6 +58,8 @@ FILE_WRITE_TOOLS = _NATIVE_WRITE | frozenset({
     "sys_os_write", "sys_os_edit", "write", "edit", "write_text_file", "apply_patch",
     "write_file", "developer__write", "developer__edit", "developer__text_editor",
 })
+# Shells outside Omnigent's list: Claude Code's PowerShell and Monitor, and pwsh by its own name.
+_OTHER_SHELLS = frozenset({"PowerShell", "powershell", "pwsh", "Monitor"})
 _TERMINAL_SEND = "sys_terminal_send"
 _TERMINAL_LAUNCH = "sys_terminal_launch"
 # Omnigent's own tools can arrive under their MCP names (mcp__omnigent__sys_os_shell); its builtin
@@ -157,7 +159,7 @@ def to_hook_events(name: str, arguments: Any, project_dir: str | None) -> list[d
     """An Omnigent tool call as the Claude Code hook events that :func:`bricksentry.hook.decide` reads."""
     args = arguments if isinstance(arguments, dict) else {}
     name = canonical_name(name)
-    if name in SHELL_TOOLS:
+    if name in SHELL_TOOLS or name in _OTHER_SHELLS:
         return [{"tool_name": "Bash", "tool_input": {"command": str(args.get("command") or "")}, "cwd": project_dir}]
     if name == _TERMINAL_SEND:
         return [{"tool_name": "Bash", "tool_input": {"command": str(args.get("text") or "")}, "cwd": project_dir}]

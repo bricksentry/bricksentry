@@ -253,6 +253,27 @@ def check_target(backend: Any, entry: dict[str, Any], call) -> tuple[str, str] |
     return None
 
 
+# Settings that don't change what a preview decides: where alerts go, how the hook behaves, where
+# assessments are kept, and lineage lookups (they add context, not verdicts).
+_CONFIG_IGNORED = {"hook", "notify", "root", "warnings", "assessment_store", "lineage", "max_samples"}
+
+
+def config_fingerprint(cfg: Any) -> str | None:
+    """A hash of the settings a preview's verdict depends on: the resolved policy rules, the table
+    settings, the backend and the thresholds. The hook compares it with its own config, so a preview
+    made with a looser config (``--config other.yml``) doesn't count."""
+    try:
+        from dataclasses import asdict, fields
+
+        data = {f.name: getattr(cfg, f.name) for f in fields(cfg) if f.name not in _CONFIG_IGNORED}
+        data["tables"] = {k: asdict(v) if hasattr(v, "__dataclass_fields__") else v
+                          for k, v in (data.get("tables") or {}).items()}
+        canon = json.dumps(data, sort_keys=True, default=str, separators=(",", ":"))
+        return hashlib.sha256(canon.encode()).hexdigest()
+    except Exception:
+        return None
+
+
 def governance_record(rows: list | None) -> dict[str, Any] | None:
     """What the ledger keeps of a table's governance: a hash of the rows (tag values, mask and filter
     functions and the owner stay out of the file) and the names, to say what changed."""

@@ -217,7 +217,7 @@ def test_preview_write_records_the_ledger(sentry):
     assert e["changed"] == 9
     # names, versions, verdicts and counts only: never a value from the table
     assert set(e) == {"ts", "fingerprint", "target", "base_version", "base_id", "verdict", "id", "rules", "added", "removed",
-                      "changed", "identity", "sources", "tags", "governance"}
+                      "changed", "identity", "sources", "tags", "governance", "config"}
     assert e["identity"] is None  # a local engine has no workspace or user to bind to
     assert (ledger.path().stat().st_mode & 0o777) == 0o600
 
@@ -271,7 +271,7 @@ def test_json_file_written_in_the_same_command_is_read(run):
     stmt = "UPDATE sales.orders SET status = 'shipped' WHERE order_id <= 10"
     body = json.dumps({"warehouse_id": "w1", "statement": stmt, "wait_timeout": "50s"})
     cmd = (f"cat > /tmp/x/upd.json <<'EOF'\n{body}\nEOF\n"
-           "databricks api post /api/2.0/sql/statements --profile p --json @/tmp/x/upd.json")
+           "databricks api post /api/2.0/sql/statements --json @/tmp/x/upd.json")
     assert run(ev("Bash", command=cmd)).kind == "deny"
     add(stmt)
     assert run(ev("Bash", command=cmd)).kind == "context"

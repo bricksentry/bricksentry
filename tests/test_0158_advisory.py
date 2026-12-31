@@ -189,3 +189,70 @@ def test_a_preview_made_with_a_looser_config_does_not_count(tmp_path, monkeypatc
     ev = {"tool_name": "mcp__databricks__execute_sql", "tool_input": {"statement": BIG}, "cwd": str(tmp_path)}
     d = H.decide(ev)
     assert d.kind == "deny" and "config" in d.reason
+
+
+def test_a_preview_from_an_older_version_is_denied(tmp_path):
+    entry = {"ts": __import__("time").time(), "fingerprint": ledger.fingerprint(BIG, "sales.orders", "duckdb"),
+             "target": "sales.orders", "verdict": "pass", "base_version": None}
+    ledger.record(entry)
+    c = Config.from_dict(CFG)
+    d = H.decide({"tool_name": "mcp__databricks__execute_sql", "tool_input": {"statement": BIG}, "cwd": str(tmp_path)},
+                 load_config=lambda _: c, make_backend=lambda _c: None)
+    assert d.kind == "deny" and "older than 0.1.58" in d.reason
+
+
+def test_the_profile_in_bricksentry_yml_is_fine(monkeypatch):
+    monkeypatch.delenv("DATABRICKS_CONFIG_PROFILE", raising=False)
+    assert H._other_workspace(f'dbsqlcli --profile p -e "{ONE}"', {"type": "databricks", "profile": "p"}) is None
+    assert H._other_workspace(f'dbsqlcli --profile q -e "{ONE}"', {"type": "databricks", "profile": "p"})
+
+
+# ---- 9: SQL tools without a server name, and other shells ----------------------------------------
+
+
+@pytest.mark.parametrize("tool,ti", [
+    ("execute_sql", {"statement": BIG}),
+    ("run_sql", {"sql": BIG}),
+    ("sql_query", {"query": BIG}),
+])
+def test_plain_sql_tool_names_are_checked(tool, ti, tmp_path):
+    c = Config.from_dict(CFG)
+    d = H.decide({"tool_name": tool, "tool_input": ti, "cwd": str(tmp_path)}, load_config=lambda _: c,
+                 make_backend=lambda _c: None)
+    assert d.kind == "deny"
+
+
+@pytest.mark.parametrize("tool", ["PowerShell", "Monitor"])
+def test_powershell_and_monitor_are_read_like_bash(tool, project):
+    c = Config.from_dict(CFG)
+    d = H.decide({"tool_name": tool, "tool_input": {"command": f'dbsqlcli -e "{BIG}"'}, "cwd": str(project)},
+                 load_config=lambda _: c, make_backend=lambda _c: None)
+    assert d.kind == "deny"
+
+
+@pytest.mark.parametrize("tool", ["PowerShell", "pwsh", "Monitor"])
+def test_the_omnigent_policy_reads_other_shells(tool):
+    from bricksentry.integrations import omnigent as O
+
+    assert O.to_hook_events(tool, {"command": "ls"}, "/p")[0]["tool_name"] == "Bash"
+
+
+def test_claude_code_tools_and_searches_are_left_alone(tmp_path):
+    c = Config.from_dict(CFG)
+    for tool, ti in [("WebSearch", {"query": "DELETE FROM sales.orders"}), ("Grep", {"pattern": "UPDATE x SET"}),
+                     ("ToolSearch", {"query": "UPDATE sales.orders"}), ("Read", {"file_path": "/x.sql"})]:
+        assert H.decide({"tool_name": tool, "tool_input": ti, "cwd": str(tmp_path)}, load_config=lambda _: c).kind is None
+
+
+@pytest.mark.parametrize("cmd", [
+    "sed -i 's/enabled: true/enabled: false/' *.yml",
+    "sed -i 's/x/y/' p2/*.y*ml && mv p2 project",
+    "rm -f *.yaml",
+    "cp /tmp/open.yml ./*.yml",
+])
+def test_a_wildcard_that_reaches_the_config_asks(project, cmd):
+    assert bash(cmd, project).kind in ("ask", "deny")
+
+
+def test_a_wildcard_that_cannot_reach_the_config_is_fine(project):
+    assert bash("rm -f *.log", project).kind is None

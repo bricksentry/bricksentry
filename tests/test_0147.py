@@ -173,8 +173,12 @@ def test_sql_from_a_subshell_or_a_pipe_now_asks(cmd):
     assert run(ev("Bash", command=cmd)) == "ask"
 
 
+def test_a_word_split_by_the_shell_is_now_read():
+    # A documented limit up to 0.1.57: the shell joins "UPD""ATE" before dbsqlcli sees it.
+    assert run(ev("Bash", command="dbsqlcli -e \"UPD\"\"ATE sales.orders SET status='x'\"")) == "deny"
+
+
 @pytest.mark.parametrize("cmd", [
-    "dbsqlcli -e \"UPD\"\"ATE sales.orders SET status='x'\"",     # a word split by the shell
     "curl -X POST $HOST/api/2.0/sql/statements -d '{\"statement\": \"DELETE FROM sales.orders\"}'",
     "python -c \"spark.sql('DELETE FROM sales.orders')\"",
 ])

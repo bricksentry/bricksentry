@@ -61,7 +61,7 @@ Every Omnigent tool family that can run a command or write a file (checked again
 
 | Family | Tools | What the policy reads |
 |---|---|---|
-| Shell | `sys_os_shell`, `sys_watch_set`, `mcp__omnigent__sys_watch_set`, `Bash`, `bash`, `Shell`, `terminal`, `developer__shell`, `shell` | The `command`, as the hook reads Bash (for example `dbsqlcli -e "..."`) |
+| Shell | `sys_os_shell`, `sys_watch_set`, `mcp__omnigent__sys_watch_set`, `Bash`, `bash`, `Shell`, `terminal`, `developer__shell`, `shell`, and `PowerShell`, `powershell`, `pwsh`, `Monitor` | The `command`, as the hook reads Bash (for example `dbsqlcli -e "..."`) |
 | Terminal | `sys_terminal_send` | The typed `text`: a whole command sent with Enter is read like the shell. Bare SQL, or a SQL write typed without Enter, asks, because the terminal may be a SQL shell and the text may be only part of a statement |
 | File writes | `sys_os_write`, `sys_os_edit` (both the `edits` list and the single `oldText`/`newText` form), pi and opencode `write`/`edit`, ACP `write_text_file` (goose, qwen), Hermes `write_file`, Goose `developer__write`, `developer__edit`, `developer__text_editor`, Claude Code `Write`, `Edit`, `MultiEdit`, `NotebookEdit` | Every path key (`path`, `file_path`, `filePath`, `notebook_path`) and all new text, to keep the agent from editing `bricksentry.yml` or the preview ledger |
 | Codex | `apply_patch` (patch text in `input`, `patch`, `command` or as raw text, or a `changes` list) | Every file the patch adds, updates, deletes or moves to, and the added lines |

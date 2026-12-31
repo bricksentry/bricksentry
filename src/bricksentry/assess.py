@@ -499,6 +499,7 @@ class Bricksentry:
                 "identity": self._identity(),
                 "tags": self._tag_names(target),
                 "governance": self._governance(target),
+                "config": ledger.config_fingerprint(self.config),
                 "sources": sources if sources is not None else
                 {"complete": False, "reason": "sources weren't recorded", "objects": {}},
             })

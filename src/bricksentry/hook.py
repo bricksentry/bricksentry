@@ -254,11 +254,13 @@ def _names_file(val: str) -> bool:
     return val not in _STDIN and not re.search(r"\s", val) and bool(re.search(r"[./~$`]", val))
 
 
-def _read_file(path: str, cwd: str | None, files: dict[str, str], moved: bool) -> Any:
+def _read_file(path: str, cwd: str | None, files: dict[str, str], moved: bool, log: list | None = None) -> Any:
     """The text of a local file a command hands to a SQL runner, _UNKNOWN if it can't be read, or
-    None if there is no such file."""
+    None if there is no such file. ``log`` collects the paths read from disk."""
     if path in files:
         return files[path]
+    if log is not None:
+        log.append(path)
     if "$" in path or "`" in path:
         return _UNKNOWN
     path = os.path.expanduser(path)
@@ -293,13 +295,13 @@ def _stages(command: str) -> list[list[list[str]]]:
     return [[st for st in p if st] for p in pipelines if any(p)]
 
 
-def _stdout_of(stage: list[str], cwd: str | None, files: dict[str, str], moved: bool) -> Any:
+def _stdout_of(stage: list[str], cwd: str | None, files: dict[str, str], moved: bool, log: list | None = None) -> Any:
     """What a stage before a pipe prints, when that can be known (cat of files, echo, printf)."""
     if not stage:
         return _UNKNOWN
     name, args = os.path.basename(stage[0]), stage[1:]
     if name == "cat" and args and not any(a.startswith("-") and a != "-" for a in args):
-        parts = [_read_file(a, cwd, files, moved) for a in args]
+        parts = [_read_file(a, cwd, files, moved, log) for a in args]
         if any(p is None or p is _UNKNOWN for p in parts):
             return _UNKNOWN
         return "\n".join(parts)
@@ -310,15 +312,15 @@ def _stdout_of(stage: list[str], cwd: str | None, files: dict[str, str], moved: 
 
 
 def _stdin_text(stdin: tuple | None, before: list[str] | None, cwd: str | None, files: dict[str, str],
-                moved: bool) -> Any:
+                moved: bool, log: list | None = None) -> Any:
     """What a runner reads on its input: a ``<`` file, the stage piped into it, or nothing."""
     if stdin is not None:
         if stdin[0] == "file":
-            text = _read_file(stdin[1], cwd, files, moved)
+            text = _read_file(stdin[1], cwd, files, moved, log)
             return _UNKNOWN if text is None else text
         return _UNKNOWN
     if before is not None:
-        return _stdout_of(before, cwd, files, moved)
+        return _stdout_of(before, cwd, files, moved, log)
     return None  # nothing piped in: the runner reads an empty input
 
 
@@ -414,6 +416,7 @@ def sql_from_bash(command: str, cwd: str | None = None) -> tuple[list[str], bool
         return [], True
     found: list[str] = []
     unknown = False
+    read: list[str] = []  # files read from disk: changed by the same command, they aren't what runs
     command, files = _heredocs(command)
     try:
         pipelines = _stages(command)
@@ -439,6 +442,12 @@ def sql_from_bash(command: str, cwd: str | None = None) -> tuple[list[str], bool
         if isinstance(body, dict) and isinstance(body.get("statement"), str):
             take(body["statement"])
 
+    def rd(path: str) -> Any:
+        return _read_file(path, cwd, files, moved, read)
+
+    def stdin_of(stdin: Any, before: Any) -> Any:
+        return _stdin_text(stdin, before, cwd, files, moved, read)
+
     moved = False
     for pipeline in pipelines:
         for n, stage in enumerate(pipeline):
@@ -461,12 +470,19 @@ def sql_from_bash(command: str, cwd: str | None = None) -> tuple[list[str], bool
             if words and os.path.basename(words[0]) in ("cd", "pushd", "popd"):
                 moved = True
                 continue
+            script = _wrapped_script(words)
+            if script is not None:  # bash -c '...', sh -c, eval: read the script it runs
+                inner, inner_unknown = sql_from_bash(script, None if moved else cwd)
+                found += inner
+                unknown = unknown or inner_unknown
+                continue
             at = next((k for k, w in enumerate(words) if os.path.basename(w) in _RUNNER_NAMES), None)
             if at is None:
                 continue
             before = pipeline[n - 1] if n > 0 else None
             args = words[at + 1:]
             is_dbsqlcli = os.path.basename(words[at]) == "dbsqlcli"
+            is_query = os.path.basename(words[at]) == "databricks" and "aitools" in args and "query" in args
             executes = False
             for k, tok in enumerate(args):
                 flag, val = tok, args[k + 1] if k + 1 < len(args) else None
@@ -477,37 +493,199 @@ def sql_from_bash(command: str, cwd: str | None = None) -> tuple[list[str], bool
                 if flag in _SQL_FLAGS:
                     executes = True
                     if _names_file(val):  # dbsqlcli runs a file when the value names one
-                        text = _read_file(val, cwd, files, moved)
+                        text = rd(val)
                         if text is None and (val.endswith(".sql") or "/" in val or moved or cwd is None):
                             text = _UNKNOWN
                         take(text)
                     elif _looks_like_sql(val):
-                        if inline_write:
-                            found.append(val)
+                        take(val)
                     elif val in _STDIN:
-                        take(_stdin_text(stdin, before, cwd, files, moved))
+                        take(stdin_of(stdin, before))
                     elif "$(" in val or "`" in val:  # SQL a subshell prints: can't be read here
                         unknown = True
-                elif flag in _FILE_FLAGS and is_dbsqlcli:
+                elif flag in _FILE_FLAGS and (is_dbsqlcli or is_query):
                     executes = True
-                    take(_stdin_text(stdin, before, cwd, files, moved) if val in _STDIN else (_read_file(val, cwd, files, moved) or _UNKNOWN))
+                    take(stdin_of(stdin, before) if val in _STDIN else (rd(val) or _UNKNOWN))
                 elif flag == "--json":
                     if val.startswith("@"):
                         path = val[1:]
-                        raw = _stdin_text(stdin, before, cwd, files, moved) if path in _STDIN else _read_file(path, cwd, files, moved)
+                        raw = stdin_of(stdin, before) if path in _STDIN else rd(path)
                         if raw is _UNKNOWN or raw is None:
                             # Only a request to the SQL API matters; other API calls (jobs, clusters) don't.
                             if any("sql" in a.lower() for a in args):
                                 unknown = True
                         else:
                             take_json(raw)
-                    elif inline_write:
+                    else:
                         take_json(val)
+            if is_query and not executes:
+                # databricks experimental aitools tools query <SQL or file>, or SQL on its input
+                for val in _positionals(args[args.index("query") + 1:]):
+                    executes = True
+                    if _names_file(val):
+                        text = rd(val)
+                        take(_UNKNOWN if text is None else text)
+                    elif _looks_like_sql(val):
+                        take(val)
+                    elif val in _STDIN:
+                        take(stdin_of(stdin, before))
+                    elif "$(" in val or "`" in val:
+                        unknown = True
+                if not executes:
+                    take(stdin_of(stdin, before))
             if is_dbsqlcli and not executes and (stdin is not None or n > 0):
-                take(_stdin_text(stdin, before, cwd, files, moved))  # dbsqlcli with no -e reads statements from its input
+                take(stdin_of(stdin, before))  # dbsqlcli with no -e reads statements from its input
     if inline_write and not found:
         unknown = True
+    # A file read here that the same command also names elsewhere (cat a > f, cp, sed -i, tee) may be
+    # changed before the runner reads it: what was read now isn't necessarily what runs.
+    if read:
+        tokens = [t for p in pipelines for st in p for t in st]
+        if any(sum(1 for t in tokens if t == path or t.endswith("/" + path.lstrip("./"))) > 1 for path in set(read)):
+            unknown = True
     return found, unknown
+
+
+_SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
+
+# Environment variables and runner flags that pick the Databricks workspace or sign-in a command uses.
+_WORKSPACE_VARS = {"DATABRICKS_CONFIG_PROFILE", "DATABRICKS_HOST", "DATABRICKS_TOKEN", "DATABRICKS_CONFIG_FILE",
+                   "DATABRICKS_CLIENT_ID", "DATABRICKS_CLIENT_SECRET", "DATABRICKS_AUTH_TYPE",
+                   "DATABRICKS_SERVER_HOSTNAME", "DATABRICKS_HTTP_PATH"}
+_WORKSPACE_FLAGS = {"--profile": "DATABRICKS_CONFIG_PROFILE", "-p": "DATABRICKS_CONFIG_PROFILE",
+                    "--hostname": "DATABRICKS_HOST", "--host": "DATABRICKS_HOST", "--http-path": None,
+                    "--access-token": None, "--token": None}
+
+
+def _same_value(var: str | None, value: str, backend: dict | None = None) -> bool:
+    """Whether a command's value matches what the hook and the preview use: their environment, or the
+    profile or host in bricksentry.yml's backend."""
+    if var is None:
+        return False
+    mine = os.environ.get(var)
+    if mine is None and backend:
+        mine = backend.get({"DATABRICKS_CONFIG_PROFILE": "profile", "DATABRICKS_HOST": "host"}.get(var, ""))
+    if mine is None:
+        return False
+    if var == "DATABRICKS_HOST":
+        def host(v: str) -> str:
+            return re.sub(r"^https?://", "", v.strip()).rstrip("/").lower()
+        return host(mine) == host(value)
+    return mine == value
+
+
+def _other_workspace(command: str, backend: dict | None = None) -> str | None:
+    """What in a shell command picks its own Databricks workspace or sign-in (a profile, host or token
+    other than the hook's), or None. A preview ran somewhere else, so it can't vouch for that write."""
+    if len(command) > MAX_SHELL_CHARS:
+        return None
+    command, _ = _heredocs(command)
+    try:
+        pipelines = _stages(command)
+    except ValueError:
+        return None
+    for pipeline in pipelines:
+        for stage in pipeline:
+            runner = next((k for k, w in enumerate(stage) if os.path.basename(w) in _RUNNER_NAMES), None)
+            for k, w in enumerate(stage):
+                m = re.match(r"^([A-Za-z_]\w*)=(.*)$", w)
+                if m and m.group(1) in _WORKSPACE_VARS and not _same_value(m.group(1), m.group(2), backend):
+                    return f"it sets {m.group(1)}"
+                if runner is None or k <= runner or not w.startswith("-"):
+                    continue
+                flag, val = (w.split("=", 1) + [None])[:2] if "=" in w else (w, stage[k + 1] if k + 1 < len(stage) else "")
+                if flag == "-p" and os.path.basename(stage[runner]) != "databricks":
+                    continue
+                if flag in _WORKSPACE_FLAGS and not _same_value(_WORKSPACE_FLAGS[flag], val or "", backend):
+                    return f"it passes {flag}"
+    return None
+
+
+# Databricks CLI commands that drop or change data, or run code, without a SQL statement to preview.
+_CLI_DELETE_GROUPS = {"tables", "schemas", "catalogs", "volumes", "registered-models", "model-versions",
+                      "online-tables", "vector-search-indexes", "materialized-features"}
+_CLI_RUNS = {"jobs": {"run-now", "submit", "repair-run"}, "pipelines": {"start-update", "reset", "full-refresh"},
+             "bundle": {"run", "destroy"}, "fs": {"rm", "mv"}, "workspace": set()}
+_CLI_GLOBAL_FLAGS = {"-p", "--profile", "-o", "--output", "-t", "--target", "--log-level", "--log-file"}
+
+
+def _cli_change(command: str) -> str | None:
+    """The Databricks CLI command in a shell command that changes data without SQL, or None."""
+    if len(command) > MAX_SHELL_CHARS:
+        return None
+    command, _ = _heredocs(command)
+    try:
+        pipelines = _stages(command)
+    except ValueError:
+        return None
+    for pipeline in pipelines:
+        for stage in pipeline:
+            words = [w for w in stage]
+            script = _wrapped_script(words)
+            if script is not None:
+                inner = _cli_change(script)
+                if inner:
+                    return inner
+                continue
+            at = next((k for k, w in enumerate(words) if os.path.basename(w) == "databricks"), None)
+            if at is None:
+                continue
+            rest, skip = [], False
+            for w in words[at + 1:]:
+                if skip:
+                    skip = False
+                    continue
+                if w.startswith("-"):
+                    skip = "=" not in w and w in _CLI_GLOBAL_FLAGS
+                    continue
+                rest.append(w)
+            if len(rest) < 2:
+                continue
+            group, verb = rest[0], rest[1]
+            shown = f"databricks {group} {verb}"
+            if group in _CLI_DELETE_GROUPS and verb == "delete":
+                return shown
+            if group in _CLI_RUNS and verb in _CLI_RUNS[group]:
+                return shown
+            if group == "api" and verb in ("delete", "put", "patch", "post") and len(rest) > 2:
+                path = rest[2].lower()
+                if "/sql/statements" in path:
+                    continue  # SQL sent to the SQL API is read as SQL
+                if "unity-catalog" in path or re.search(r"/jobs/(run-now|runs/submit)|/pipelines/[^/]+/updates", path):
+                    return f"databricks api {verb} {rest[2]}"
+    return None
+
+
+def _wrapped_script(words: list[str]) -> str | None:
+    """The script a stage hands to a shell (``bash -c '...'``, ``sh -lc``) or to ``eval``, else None."""
+    if not words:
+        return None
+    name = os.path.basename(words[0])
+    if name == "eval":
+        return " ".join(words[1:])
+    if name in _SHELLS:
+        for k, w in enumerate(words[1:], 1):
+            if re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", w) and k + 1 < len(words):
+                return words[k + 1]
+    return None
+
+
+_VALUE_FLAGS = {"-f", "--file", "-p", "--profile", "-o", "--output", "-t", "--target", "--warehouse-id", "-w",
+                "--catalog", "--schema", "--max-rows", "--timeout"}
+
+
+def _positionals(args: list[str]) -> list[str]:
+    """Arguments that aren't flags or flag values."""
+    out, skip = [], False
+    for a in args:
+        if skip:
+            skip = False
+            continue
+        if a.startswith("-") and a not in _STDIN:
+            skip = "=" not in a and a in _VALUE_FLAGS
+            continue
+        out.append(a)
+    return out
 
 
 # ---- deciding one statement -----------------------------------------------------
@@ -698,6 +876,14 @@ def decide_statement(sql: str, ctx: Context) -> Decision:
             "statement unchanged. If you just previewed it, the bricksentry server may be older than this hook "
             "(0.1.37) and not record previews: update it, or ask the user."
         )
+    recorded_config = entry.get("config")
+    if recorded_config is None:
+        return _deny("this preview was recorded by a bricksentry older than 0.1.58, which didn't note the config it "
+                     "used. Preview the statement again, then run it unchanged.")
+    if recorded_config != ledger.config_fingerprint(cfg):
+        return _deny("this preview was made with a different bricksentry config (another file, policy, table "
+                     "settings or thresholds) than the one this check uses, so its verdict doesn't apply. Preview "
+                     "the statement again with the project's bricksentry.yml.")
     verdict = entry.get("verdict")
     if verdict == "block":
         return _deny(f"the preview of this statement was BLOCKED ({_summary(entry)}). Don't run it; tell the user "
@@ -867,6 +1053,15 @@ def _mentions_config(text: str, cwd: str | None) -> bool:
     for tok in re.findall(r"[\w./~-]+\.ya?ml\b", text, re.I):
         if _is_config(tok, cwd):
             return True
+    # A wildcard that matches the config's name (*.yml, p2/*.y*ml, *): it reaches the file without naming it.
+    import fnmatch
+
+    from bricksentry.config import DEFAULT_CONFIG_NAMES
+
+    for tok in re.findall(r"[^\s'\"|;&<>()]*[*?\[][^\s'\"|;&<>()]*", text):
+        base = tok.rsplit("/", 1)[-1]
+        if base and any(fnmatch.fnmatch(n, base) for n in DEFAULT_CONFIG_NAMES):
+            return True
     return False
 
 
@@ -882,6 +1077,13 @@ def _no_config(event: dict[str, Any]) -> Decision:
 
 
 _SEARCH_TOOL = re.compile(r"(?i)search|find|lookup")
+_OTHER_SHELL_TOOLS = {"PowerShell", "Monitor"}
+# A tool name without a server prefix that runs SQL: execute_sql, run_sql, sql_query, run_statement.
+_PLAIN_SQL_TOOL = re.compile(r"(?i)^(?!.*(search|find|lookup)).*(sql|statement)")
+# Claude Code's own tools: none runs SQL (Bash, PowerShell and Monitor are read as shell commands).
+_CLAUDE_CODE_TOOLS = {"Read", "Write", "Edit", "MultiEdit", "NotebookEdit", "NotebookRead", "Glob", "Grep", "LS",
+                      "WebFetch", "WebSearch", "Task", "Agent", "TodoWrite", "TodoRead", "ExitPlanMode",
+                      "ToolSearch", "Skill", "SlashCommand", "BashOutput", "KillShell", "KillBash"}
 
 
 def _sql_key(key: Any) -> bool:
@@ -962,6 +1164,8 @@ def decide(event: dict[str, Any], load_config: Callable | None = None, make_back
     if not isinstance(ti, dict):
         return NOTHING
     cwd = event.get("cwd")
+    if tool in _OTHER_SHELL_TOOLS:  # Claude Code's PowerShell and Monitor run commands like Bash
+        tool, ti = "Bash", {"command": str(ti.get("command") or "")}
 
     # The ledger is written by bricksentry only; an agent editing it could fake a preview.
     if tool in _EDIT_TOOLS:
@@ -994,6 +1198,15 @@ def decide(event: dict[str, Any], load_config: Callable | None = None, make_back
     unparsed = False
     ctx = Context(cwd, load_config, make_backend, time_limit_s)
     if tool == "Bash":
+        change = _cli_change(str(ti.get("command") or ""))
+        if change:
+            cfg = ctx.config
+            if cfg is None:
+                return _no_config(event)
+            if not bool(_setting(cfg, "enabled", True)):
+                return NOTHING
+            return _ask(f"`{change}` changes data (or runs code) on Databricks without a SQL statement bricksentry "
+                        "can preview. A person should run it, or confirm it.")
         statements, unparsed = sql_from_bash(str(ti.get("command") or ""), cwd)
     elif tool.startswith("mcp__"):
         known = any(re.search(p, tool) for p in DEFAULT_SQL_TOOLS)
@@ -1006,6 +1219,12 @@ def decide(event: dict[str, Any], load_config: Callable | None = None, make_back
         statements = sql_from_mcp(ti, deep=True)
         if not statements:
             return NOTHING
+    elif _PLAIN_SQL_TOOL.search(tool):  # execute_sql, run_sql, query from a harness without mcp__ names
+        statements = sql_from_mcp(ti, deep=True)
+        if not statements:
+            return NOTHING
+    elif tool not in _CLAUDE_CODE_TOOLS:
+        return _unknown_sql_tool(tool, ti, ctx, event)
     else:
         return NOTHING
     if not statements and not unparsed:
@@ -1028,6 +1247,12 @@ def decide(event: dict[str, Any], load_config: Callable | None = None, make_back
         if len(writes) > 1:
             return _deny("this command runs more than one SQL write (even the same one twice), and a preview "
                          "describes one run of one statement. Run each previewed write as its own command.")
+        if writes or unparsed:
+            other = _other_workspace(str(ti.get("command") or ""), getattr(cfg, "backend", None))
+            if other:
+                return _deny(f"this command picks its own Databricks workspace or sign-in ({other}), so a preview "
+                             "can't vouch for where the write runs. Run the previewed write with the same sign-in "
+                             "the hook and the preview use.")
         if writes:
             why = _not_alone(str(ti.get("command") or ""))
             if why:

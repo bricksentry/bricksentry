@@ -66,3 +66,20 @@ def _restore_subprocess(monkeypatch):
 
     monkeypatch.setattr(subprocess.Popen, "__init__", subprocess.Popen.__init__)
     monkeypatch.setattr(subprocess, "run", subprocess.run)
+
+
+TEST_CONFIG = "test-config"
+
+
+@pytest.fixture(autouse=True)
+def _same_config_everywhere(request, monkeypatch):
+    """Most tests preview with one Config object and check with another, or write ledger entries by
+    hand. They all count as the same config here; tests marked ``real_config_fingerprint`` (and
+    tests/test_0158_advisory.py) use the real comparison."""
+    if request.node.get_closest_marker("real_config_fingerprint") or "test_0158_advisory" in request.node.nodeid:
+        return
+    from bricksentry import ledger
+
+    record = ledger.record
+    monkeypatch.setattr(ledger, "config_fingerprint", lambda cfg: TEST_CONFIG)
+    monkeypatch.setattr(ledger, "record", lambda entry: record({"config": TEST_CONFIG, **entry}))
